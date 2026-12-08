@@ -1,0 +1,319 @@
+// The donor conversation, as a small state machine. Same logic serves the
+// real SMS webhook (Twilio), the in-browser SMS simulator and tests.
+//
+//   start ──zip──▶ awaiting_item ──photo/text──▶ (awaiting_followup) ──▶ awaiting_delivery
+//        ▲                                                                   │ 1=pickup   │ 2=drop-off
+//        │                                                        awaiting_address      dropoff_pledged
+//        └──────────────── any new photo/text starts another item ◀─────── done ◀──────────┘
+import { Store, normalizeZip, zoneForZip } from "./store.js";
+import { classify } from "./classify.js";
+import { matchItem } from "./match.js";
+import { nextWeekday } from "./seed.js";
+import { CATEGORIES } from "./categories.js";
+
+export const BRAND = process.env.BRAND_NAME || "Giving Loop";
+const MAX_ITEMS = 3;
+
+function fmtDate(iso) {
+  return new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+}
+
+function getConversation(store, phone) {
+  let convo = store.find("conversations", (c) => c.phone === phone);
+  if (!convo) convo = store.insert("conversations", { phone, state: "start", draft: null, pending_text: null, log: [] }, "cnv");
+  return convo;
+}
+
+function getDonor(store, phone) {
+  let donor = store.find("donors", (d) => d.phone === phone);
+  if (!donor) donor = store.insert("donors", { phone, zip: null, zone_id: null, address: null, opted_out: false, waitlist: false, donations: 0 }, "dnr");
+  return donor;
+}
+
+function setState(store, convo, state, extra = {}) {
+  store.update("conversations", convo.id, { state, ...extra });
+}
+
+/** Find (or create) the next pickup run for a zone that still has room. */
+export function nextRun(store, zone, today = new Date().toISOString().slice(0, 10)) {
+  const runs = store
+    .filter("runs", (r) => r.zone_id === zone.id && r.status === "scheduled" && r.date >= today)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  for (const r of runs) {
+    const stops = new Set(store.filter("items", (i) => i.run_id === r.id).map((i) => i.donor_id));
+    if (stops.size < r.capacity_stops) return r;
+  }
+  const last = runs.at(-1)?.date;
+  const from = last ? new Date(`${last}T12:00:00`) : new Date();
+  return store.insert("runs", { zone_id: zone.id, date: nextWeekday(zone.pickup_day, from), window: zone.pickup_window, volunteer_ids: [], capacity_stops: 15, status: "scheduled" }, "run");
+}
+
+/**
+ * Handle one inbound message.
+ * @param {Store} store
+ * @param {{phone: string, text?: string, images?: {mediaType: string, data: string}[]}} msg
+ * @returns {Promise<string>} the reply to send back
+ */
+export async function handleInbound(store, { phone, text = "", images = [] }) {
+  const convo = getConversation(store, phone);
+  const donor = getDonor(store, phone);
+  const body = String(text || "").trim();
+  const cmd = body.toUpperCase();
+  convo.log.push({ dir: "in", text: body, images: images.length, at: new Date().toISOString() });
+
+  const reply = await route(store, convo, donor, body, cmd, images);
+  convo.log.push({ dir: "out", text: reply, at: new Date().toISOString() });
+  store.save();
+  return reply;
+}
+
+async function route(store, convo, donor, body, cmd, images) {
+  // --- global keywords ---
+  if (["STOP", "UNSUBSCRIBE", "CANCEL", "QUIT"].includes(cmd)) {
+    store.update("donors", donor.id, { opted_out: true });
+    return `You're unsubscribed from ${BRAND}. Text START anytime to come back.`;
+  }
+  if (cmd === "START" || cmd === "UNSTOP") store.update("donors", donor.id, { opted_out: false });
+  if (cmd === "HELP" || cmd === "?") {
+    return `${BRAND}: text a photo of something you'd like to give and we'll find a neighborhood nonprofit that needs it. Reply NEW to start over, STOP to opt out.`;
+  }
+  if (cmd === "NEW" || cmd === "RESTART") {
+    setState(store, convo, donor.zone_id ? "awaiting_item" : "start", { draft: null, pending_text: null });
+    return donor.zone_id ? "Fresh start! Send a photo (or a quick description) of what you'd like to give." : "Fresh start! What's your zip code?";
+  }
+
+  const hasItemContent = images.length > 0 || (body && !normalizeZip(body) && !/^(hi|hello|hey|yes|no|ok|thanks?|thank you)\W*$/i.test(body));
+
+  switch (convo.state) {
+    case "start":
+    case "waitlist": {
+      const zip = normalizeZip(body);
+      if (!zip) {
+        // Keep whatever they sent so we don't make them send it twice.
+        if (hasItemContent) setState(store, convo, "start", { pending_text: body || null, pending_images: images });
+        return `Hi! 👋 This is ${BRAND} — we get your still-good stuff to neighbors who need it. What's your zip code?`;
+      }
+      const zone = zoneForZip(store, zip);
+      store.update("donors", donor.id, { zip, zone_id: zone?.id || null });
+      if (!zone) {
+        store.update("donors", donor.id, { waitlist: true });
+        setState(store, convo, "waitlist");
+        return `Thanks! We're piloting in Park Slope, Prospect Heights, SoHo & the Upper West Side right now. We'll text you as soon as we launch near ${zip}. 💛`;
+      }
+      const pendingText = convo.pending_text;
+      const pendingImages = convo.pending_images || [];
+      setState(store, convo, "awaiting_item", { pending_text: null, pending_images: [] });
+      if (pendingText || pendingImages.length) {
+        return intake(store, convo, donor, zone, pendingText || "", pendingImages);
+      }
+      return `Welcome, ${zone.name} neighbor! Send a photo (or a quick description) of what you'd like to give.`;
+    }
+
+    case "awaiting_item":
+    case "done": {
+      if (cmd === "DONE") return confirmDropoff(store, convo, donor);
+      const zone = store.get("zones", donor.zone_id);
+      if (!hasItemContent) return "Send a photo (or a quick description) of what you'd like to give and we'll find it a home.";
+      return intake(store, convo, donor, zone, body, images);
+    }
+
+    case "awaiting_followup": {
+      const zone = store.get("zones", donor.zone_id);
+      if (images.length) return intake(store, convo, donor, zone, body, images); // they sent a new item instead
+      const items = applyAnswer(convo.draft.items, body);
+      return presentMatches(store, convo, donor, zone, items, convo.draft.source_text, { append: convo.draft.append, source: convo.draft.source });
+    }
+
+    case "awaiting_delivery": {
+      const zone = store.get("zones", donor.zone_id);
+      if (/^1\b|pick ?up/i.test(body)) {
+        if (!donor.address) {
+          setState(store, convo, "awaiting_address");
+          return "Great! What's your street address (and apt #)? We only share it with your volunteer driver.";
+        }
+        return schedulePickup(store, convo, donor, zone);
+      }
+      if (/^2\b|drop/i.test(body)) return scheduleDropoff(store, convo, donor);
+      if (images.length || hasItemContent) {
+        // treat as an additional item; keep the earlier matches
+        return intake(store, convo, donor, zone, body, images, { append: true });
+      }
+      return `Reply 1 for pickup (${zone.pickup_window}) or 2 to drop it off yourself.`;
+    }
+
+    case "awaiting_address": {
+      if (body.length < 6) return "Could you send your full street address (and apt #)?";
+      store.update("donors", donor.id, { address: body });
+      return schedulePickup(store, convo, donor, store.get("zones", donor.zone_id));
+    }
+
+    case "dropoff_pledged": {
+      if (cmd === "DONE" || /dropped|delivered/i.test(body)) return confirmDropoff(store, convo, donor);
+      if (hasItemContent) return intake(store, convo, donor, store.get("zones", donor.zone_id), body, images);
+      return "Reply DONE once you've dropped it off, or send a photo of something else to give.";
+    }
+
+    default:
+      setState(store, convo, "awaiting_item");
+      return "Send a photo (or a quick description) of what you'd like to give.";
+  }
+}
+
+async function intake(store, convo, donor, zone, text, images, { append = false } = {}) {
+  const result = await classify({ text, images });
+  if (result.not_donatable_reason && !result.items.length) {
+    return `Hmm, ${result.not_donatable_reason} Try sending a photo of the item you'd like to give.`;
+  }
+  if (!result.items.length) return "I couldn't tell what that is — could you add a short description (e.g. \"2 kids winter coats, size 6\")?";
+
+  const items = result.items.slice(0, MAX_ITEMS);
+  if (result.followup_question && items.some((i) => !i.restricted)) {
+    setState(store, convo, "awaiting_followup", {
+      draft: {
+        items, question: result.followup_question, source_text: text, source: result.source, append,
+        matched_item_ids: append ? convo.draft?.matched_item_ids || [] : [],
+      },
+    });
+    const names = items.map((i) => i.name).join(", ");
+    return `Thanks! Looks like: ${names}. ${result.followup_question}`;
+  }
+  return presentMatches(store, convo, donor, zone, items, text, { append, source: result.source });
+}
+
+/** Fold a one-line follow-up answer into the draft items (we only ever ask once). */
+export function applyAnswer(items, answer) {
+  const a = String(answer || "");
+  let condition = null;
+  if (/\bnew\b|tags|never/i.test(a)) condition = /like/i.test(a) ? "like_new" : "new";
+  else if (/like new|barely|excellent|great/i.test(a)) condition = "like_new";
+  else if (/good|fine|ok|gently|works/i.test(a)) condition = "good";
+  else if (/worn|stain|old|rip|torn|broken|doesn'?t work/i.test(a)) condition = "worn";
+  const sizeLike = /\b(size|sz|\d+t\b|xs|s\b|m\b|l\b|xl|\d{1,2}\b)/i.test(a);
+  return items.map((i) => ({
+    ...i,
+    condition: i.condition || condition || "good",
+    sizes: i.sizes || (sizeLike ? a.slice(0, 40) : null),
+    donor_note: a.slice(0, 200),
+  }));
+}
+
+function presentMatches(store, convo, donor, zone, items, sourceText, { append = false, source } = {}) {
+  const prev = append ? (convo.draft?.matched_item_ids || []) : [];
+  const created = [];
+  const lines = [];
+  for (const it of items) {
+    const m = matchItem(store, it, zone.id);
+    const status = m.type === "need" || m.type === "general" ? "matched" : "info_only";
+    const row = store.insert("items", {
+      donor_id: donor.id,
+      zone_id: zone.id,
+      name: it.name,
+      category: it.category,
+      category_label: CATEGORIES[it.category],
+      quantity: it.quantity,
+      condition: it.condition,
+      sizes: it.sizes,
+      restricted: it.restricted,
+      donor_note: it.donor_note || sourceText || null,
+      classified_by: source || convo.draft?.source || null,
+      match_type: m.type,
+      need_id: m.need?.id || null,
+      nonprofit_id: m.nonprofit?.id || null,
+      status,
+      run_id: null,
+    }, "itm");
+    if (status === "matched") created.push(row.id);
+    const qty = it.quantity > 1 ? `${it.quantity} × ` : "";
+    lines.push(`• ${qty}${it.name}: ${m.type === "need" ? `✅ ${m.message}` : m.type === "general" ? `👍 ${m.message}` : m.message}`);
+  }
+
+  const matchedIds = [...prev, ...created];
+  if (!matchedIds.length) {
+    setState(store, convo, "awaiting_item", { draft: null });
+    return `${lines.join("\n")}\n\nThanks for checking before tossing it! Send a photo anytime you have something else to give.`;
+  }
+  setState(store, convo, "awaiting_delivery", { draft: { matched_item_ids: matchedIds } });
+  const pickupLabel = { stoop: "stoop pickup", doorman: "doorman pickup", business: "pickup" }[zone.pickup_model] || "pickup";
+  return `${lines.join("\n")}\n\nHow should it get there?\n1 = Volunteer ${pickupLabel} ${zone.pickup_window}\n2 = I'll drop it off myself`;
+}
+
+function schedulePickup(store, convo, donor, zone) {
+  const run = nextRun(store, zone);
+  const ids = convo.draft?.matched_item_ids || [];
+  for (const id of ids) {
+    const item = store.get("items", id);
+    store.update("items", id, { status: "pickup_scheduled", run_id: run.id });
+    pledge(store, item);
+  }
+  setState(store, convo, "done", { draft: null });
+  return `You're on the ${fmtDate(run.date)} pickup (${run.window.replace(/^\w+ /, "")}). 🙌\n${zone.pickup_instructions}\nWe'll text a reminder the night before and let you know where it ends up.`;
+}
+
+function scheduleDropoff(store, convo, donor) {
+  const ids = convo.draft?.matched_item_ids || [];
+  const byNp = {};
+  for (const id of ids) {
+    const item = store.get("items", id);
+    store.update("items", id, { status: "dropoff_pledged" });
+    pledge(store, item);
+    (byNp[item.nonprofit_id] ||= []).push(item.name);
+  }
+  setState(store, convo, "dropoff_pledged", { draft: null });
+  const where = Object.entries(byNp).map(([npId, names]) => {
+    const np = store.get("nonprofits", npId);
+    return `📍 ${np.name}\n${np.address}\nHours: ${np.dropoff_hours}\n(${names.join(", ")})`;
+  });
+  return `Here's where to bring it:\n${where.join("\n\n")}\n\nReply DONE once you've dropped it off. Thank you!`;
+}
+
+function confirmDropoff(store, convo, donor) {
+  const pending = store.filter("items", (i) => i.donor_id === donor.id && i.status === "dropoff_pledged");
+  if (!pending.length) return "Got it! Send a photo anytime you have something else to give.";
+  for (const item of pending) markDelivered(store, item.id, { notify: false });
+  setState(store, convo, "done");
+  return `Amazing — thank you! 💛 You've now given ${store.get("donors", donor.id).donations} item(s) through ${BRAND}. Got anything else? Just send a photo.`;
+}
+
+function pledge(store, item) {
+  if (!item.need_id) return;
+  const need = store.get("needs", item.need_id);
+  store.update("needs", need.id, { qty_pledged: need.qty_pledged + (item.quantity || 1) });
+}
+
+/**
+ * Close the loop: item reached the nonprofit. Moves pledged → received and
+ * (optionally) returns the thank-you text to send the donor.
+ */
+export function markDelivered(store, itemId, { notify = true } = {}) {
+  const item = store.get("items", itemId);
+  if (!item || item.status === "delivered") return null;
+  if (item.need_id) {
+    const need = store.get("needs", item.need_id);
+    const qty = item.quantity || 1;
+    store.update("needs", need.id, {
+      qty_pledged: Math.max(0, need.qty_pledged - qty),
+      qty_received: need.qty_received + qty,
+    });
+  }
+  store.update("items", itemId, { status: "delivered", delivered_at: new Date().toISOString() });
+  const donor = store.get("donors", item.donor_id);
+  store.update("donors", donor.id, { donations: (donor.donations || 0) + (item.quantity || 1) });
+  if (!notify) return null;
+  const np = store.get("nonprofits", item.nonprofit_id);
+  const need = item.need_id ? store.get("needs", item.need_id) : null;
+  const progress = need?.drive ? ` The ${need.drive} is now at ${need.qty_received}/${need.qty_needed}!` : "";
+  return { phone: donor.phone, text: `Your ${item.name} just arrived at ${np?.name || "our partner"}. 💛 Thank you, neighbor!${progress}` };
+}
+
+/** Nonprofit can't use it: release the pledge and tell the donor gently. */
+export function markDeclined(store, itemId, reason = "") {
+  const item = store.get("items", itemId);
+  if (!item) return null;
+  if (item.need_id && ["pickup_scheduled", "dropoff_pledged", "picked_up"].includes(item.status)) {
+    const need = store.get("needs", item.need_id);
+    store.update("needs", need.id, { qty_pledged: Math.max(0, need.qty_pledged - (item.quantity || 1)) });
+  }
+  store.update("items", itemId, { status: "declined", decline_reason: reason });
+  const donor = store.get("donors", item.donor_id);
+  return { phone: donor.phone, text: `Update on your ${item.name}: our partner couldn't use it this time${reason ? ` (${reason})` : ""}. We'll route it to a reuse partner instead. Thanks for giving!` };
+}

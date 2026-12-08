@@ -1,0 +1,157 @@
+// Seed data for the NYC pilot: three zones and EXAMPLE nonprofits/needs.
+// The organizations below are placeholders — replace them with your real
+// partners (and their real needs lists) before going live.
+import { Store } from "./store.js";
+
+export function nextWeekday(dow, from = new Date()) {
+  // dow: 0=Sun ... 6=Sat. Returns YYYY-MM-DD of the next such day (not today).
+  const d = new Date(from);
+  d.setHours(12, 0, 0, 0);
+  do d.setDate(d.getDate() + 1);
+  while (d.getDay() !== dow);
+  return d.toISOString().slice(0, 10);
+}
+
+function daysFromNow(n) {
+  const d = new Date();
+  d.setDate(d.getDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+export function seed(store) {
+  store.reset();
+
+  // --- Zones -------------------------------------------------------------
+  const zones = [
+    {
+      id: "zone_bk",
+      name: "Park Slope + Prospect Heights",
+      borough: "Brooklyn",
+      zips: ["11215", "11217", "11238"],
+      pickup_model: "stoop", // "Leave it on your stoop Saturday morning"
+      pickup_day: 6,
+      pickup_window: "Sat 9am–12pm",
+      pickup_instructions: "Put items on your stoop or just inside your building door by 9am in a bag labeled GIVE.",
+    },
+    {
+      id: "zone_uws",
+      name: "Upper West Side",
+      borough: "Manhattan",
+      zips: ["10023", "10024", "10025", "10069"],
+      pickup_model: "doorman", // "Leave it with your doorman"
+      pickup_day: 6,
+      pickup_window: "Sat 10am–1pm",
+      pickup_instructions: "Leave items with your doorman/super labeled GIVE + your apartment number, or on your stoop if you're in a brownstone.",
+    },
+    {
+      id: "zone_soho",
+      name: "SoHo",
+      borough: "Manhattan",
+      zips: ["10012", "10013"],
+      pickup_model: "business", // weekday pickups for residents + retail surplus
+      pickup_day: 3,
+      pickup_window: "Wed 10am–2pm",
+      pickup_instructions: "Leave items with your building staff or at your shop's back door labeled GIVE. Businesses: we'll confirm a time the day before.",
+    },
+  ];
+  zones.forEach((z) => store.insert("zones", z));
+
+  // --- Example nonprofits (REPLACE WITH REAL PARTNERS) --------------------
+  const nps = [
+    {
+      id: "np_family_shelter",
+      name: "Example: Brooklyn Family Shelter",
+      zone_id: "zone_bk",
+      address: "123 Example Ave, Brooklyn, NY 11217",
+      dropoff_hours: "Mon–Fri 10am–4pm",
+      contact: "intake@example.org",
+      accepts_general: false,
+    },
+    {
+      id: "np_refugee",
+      name: "Example: Newcomer Family Resettlement Office",
+      zone_id: "zone_bk",
+      address: "456 Example St, Brooklyn, NY 11238",
+      dropoff_hours: "Tue & Thu 11am–5pm",
+      contact: "donations@example.org",
+      accepts_general: false,
+    },
+    {
+      id: "np_uws_pantry",
+      name: "Example: West Side Community Pantry & Closet",
+      zone_id: "zone_uws",
+      address: "789 Example Blvd, New York, NY 10025",
+      dropoff_hours: "Sat 9am–1pm, Wed 3–7pm",
+      contact: "closet@example.org",
+      accepts_general: false,
+    },
+    {
+      id: "np_workforce",
+      name: "Example: Career Closet (interview attire)",
+      zone_id: "zone_soho",
+      address: "10 Example Pl, New York, NY 10013",
+      dropoff_hours: "Mon–Fri 9am–5pm",
+      contact: "suits@example.org",
+      accepts_general: false,
+    },
+    {
+      id: "np_furniture",
+      name: "Example: Furniture Bank (families leaving shelter)",
+      zone_id: "zone_soho",
+      address: "200 Example Way, New York, NY 10012",
+      dropoff_hours: "By appointment",
+      contact: "furniture@example.org",
+      accepts_general: false,
+    },
+    {
+      id: "np_general_reuse",
+      name: "Example: Citywide Thrift & Reuse (general fallback)",
+      zone_id: null,
+      address: "Multiple drop-off locations",
+      dropoff_hours: "Daily 10am–6pm",
+      contact: "info@example.org",
+      accepts_general: true, // takes most clean, usable goods when no specific need matches
+    },
+  ];
+  nps.forEach((n) => store.insert("nonprofits", n));
+
+  // --- Example needs (what makes this "need-led") ------------------------
+  const needs = [
+    { nonprofit_id: "np_family_shelter", category: "coats_winter", title: "Winter coats, kids sizes 4–14", qty_needed: 40, min_condition: "good", deadline: daysFromNow(14), drive: "Park Slope Coat Drive" },
+    { nonprofit_id: "np_family_shelter", category: "clothing_kids", title: "Kids' clothes, all sizes", qty_needed: 100, min_condition: "good", deadline: daysFromNow(45) },
+    { nonprofit_id: "np_family_shelter", category: "baby_gear", title: "Strollers & baby carriers", qty_needed: 10, min_condition: "good", deadline: daysFromNow(60) },
+    { nonprofit_id: "np_refugee", category: "housewares", title: "Pots, pans, dishes for new apartments", qty_needed: 30, min_condition: "good", deadline: daysFromNow(30), drive: "Welcome Home Kits" },
+    { nonprofit_id: "np_refugee", category: "linens_bedding", title: "Sheets, towels, blankets (clean)", qty_needed: 50, min_condition: "good", deadline: daysFromNow(30), drive: "Welcome Home Kits" },
+    { nonprofit_id: "np_refugee", category: "coats_winter", title: "Adult winter coats", qty_needed: 25, min_condition: "good", deadline: daysFromNow(14) },
+    { nonprofit_id: "np_uws_pantry", category: "coats_winter", title: "Coats & warm layers, all sizes", qty_needed: 60, min_condition: "good", deadline: daysFromNow(21), drive: "UWS Warm Winter Drive" },
+    { nonprofit_id: "np_uws_pantry", category: "books", title: "Kids' books", qty_needed: 200, min_condition: "good", deadline: daysFromNow(60) },
+    { nonprofit_id: "np_uws_pantry", category: "toys_games", title: "New/like-new toys for holiday giving", qty_needed: 80, min_condition: "like_new", deadline: daysFromNow(12), drive: "Holiday Toy Drive" },
+    { nonprofit_id: "np_workforce", category: "professional_attire", title: "Suits, blazers, work shoes", qty_needed: 75, min_condition: "like_new", deadline: daysFromNow(90) },
+    { nonprofit_id: "np_workforce", category: "shoes", title: "Work shoes (clean, minimal wear)", qty_needed: 40, min_condition: "like_new", deadline: daysFromNow(90) },
+    { nonprofit_id: "np_furniture", category: "furniture_small", title: "Nightstands, chairs, small tables", qty_needed: 20, min_condition: "good", deadline: daysFromNow(60) },
+    { nonprofit_id: "np_furniture", category: "furniture_large", title: "Dressers, bed frames, sofas", qty_needed: 10, min_condition: "good", deadline: daysFromNow(60) },
+  ];
+  needs.forEach((n) => store.insert("needs", { qty_received: 0, qty_pledged: 0, active: true, ...n }, "need"));
+
+  // --- Next pickup runs per zone ------------------------------------------
+  for (const z of zones) {
+    store.insert("runs", {
+      zone_id: z.id,
+      date: nextWeekday(z.pickup_day),
+      window: z.pickup_window,
+      volunteer_ids: [],
+      capacity_stops: 15,
+      status: "scheduled",
+    }, "run");
+  }
+
+  store.save();
+  return store;
+}
+
+// `npm run seed` resets data/db.json
+if (process.argv[1] && process.argv[1].endsWith("seed.js")) {
+  const store = new Store();
+  seed(store);
+  console.log(`Seeded ${store.file}: ${store.all("zones").length} zones, ${store.all("nonprofits").length} nonprofits, ${store.all("needs").length} needs.`);
+}

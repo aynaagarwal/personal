@@ -1,0 +1,60 @@
+:root {
+  --ink: #1d2a24; --muted: #6b7a72; --bg: #fbfaf6; --card: #fff; --line: #e6e3da;
+  --accent: #1f7a5a; --accent-2: #f2b84b; --warn: #b54708; --err: #b42318;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.45; }
+main { max-width: 1040px; margin: 0 auto; padding: 1rem 1.25rem 4rem; }
+a { color: var(--accent); }
+.top { display: flex; justify-content: space-between; align-items: center; padding: .75rem 1.25rem; border-bottom: 1px solid var(--line); background: #fff; flex-wrap: wrap; gap: .5rem; }
+.brand { font-weight: 800; text-decoration: none; color: var(--ink); font-size: 1.15rem; }
+.top nav a { margin-left: 1rem; text-decoration: none; }
+h1 { font-size: 1.9rem; margin: 1rem 0 .25rem; }
+h2 { margin-top: 2.25rem; font-size: 1.25rem; }
+.lead { font-size: 1.1rem; color: var(--muted); max-width: 46rem; }
+.hero { padding: 1.5rem 0 .5rem; }
+.hero h1 { font-size: 2.5rem; }
+.cta { font-size: 1.1rem; }
+.btn, button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: .55rem 1rem; font: inherit; cursor: pointer; text-decoration: none; display: inline-block; }
+button { padding: .3rem .6rem; font-size: .85rem; }
+.actions form { display: inline; margin-right: .25rem; }
+.actions button { background: #eef5f1; color: var(--accent); border: 1px solid #cfe3d9; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.1rem; }
+.card h3 { margin: 0 0 .5rem; }
+.muted { color: var(--muted); }
+.small { font-size: .85rem; }
+.warn { color: var(--warn); }
+.error { color: var(--err); font-weight: 600; }
+.ok { color: var(--accent); font-weight: 600; }
+.bar { height: 10px; background: #eee9dc; border-radius: 99px; overflow: hidden; display: flex; margin: .4rem 0; min-width: 120px; }
+.bar .done { background: var(--accent); }
+.bar .pledged { background: var(--accent-2); }
+.tag { display: inline-block; font-size: .75rem; background: #fff3d6; border-radius: 99px; padding: 0 .5rem; }
+.form { display: grid; gap: .85rem; max-width: 34rem; }
+.form label { display: grid; gap: .25rem; font-weight: 600; }
+.form label.inline { display: flex; gap: .5rem; font-weight: 400; align-items: baseline; }
+.form input, .form select, .form textarea { font: inherit; padding: .5rem; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.inline-form { display: flex; gap: .5rem; flex-wrap: wrap; max-width: none; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; display: grid; gap: .4rem; }
+table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .8rem; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .75rem; margin: 1rem 0; }
+.stats div { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: .75rem; }
+.stats b { display: block; font-size: 1.6rem; }
+.stats span { color: var(--muted); font-size: .85rem; }
+.results li { margin: .4rem 0; }
+.outbox li { margin: .25rem 0; }
+.stops > li { margin-bottom: 1rem; }
+/* simulator */
+.phone { max-width: 380px; border: 10px solid #222; border-radius: 32px; background: #fff; padding: .5rem; }
+.thread { height: 480px; overflow-y: auto; display: flex; flex-direction: column; gap: .4rem; padding: .5rem; }
+.bubble { max-width: 82%; padding: .5rem .75rem; border-radius: 16px; white-space: pre-wrap; font-size: .92rem; }
+.bubble.in { align-self: flex-end; background: #1f7a5a; color: #fff; border-bottom-right-radius: 4px; }
+.bubble.out { align-self: flex-start; background: #ecebe6; border-bottom-left-radius: 4px; }
+#composer { display: flex; gap: .4rem; align-items: center; border-top: 1px solid var(--line); padding-top: .5rem; }
+#composer input { flex: 1; padding: .5rem; border: 1px solid var(--line); border-radius: 99px; font: inherit; }
+.attach { cursor: pointer; font-size: 1.3rem; }
+@media print { .noprint, .top { display: none; } body { background: #fff; } }

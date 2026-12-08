@@ -1,0 +1,187 @@
+import express from "express";
+import multer from "multer";
+import { Store, normalizeZip, zoneForZip } from "./src/store.js";
+import { seed } from "./src/seed.js";
+import { handleInbound, markDelivered, markDeclined, nextRun } from "./src/flow.js";
+import { classify, aiEnabled } from "./src/classify.js";
+import { matchItem, driveProgress } from "./src/match.js";
+import { CATEGORIES } from "./src/categories.js";
+import { sendSms, fetchTwilioMedia, validTwilioRequest, twiml, twilioEnabled } from "./src/sms.js";
+import * as views from "./src/views.js";
+
+export function createApp(store = new Store()) {
+  if (!store.all("zones").length) seed(store);
+
+  const app = express();
+  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
+  const smsNumber = process.env.TWILIO_FROM_NUMBER || "";
+  app.set("trust proxy", true);
+  app.use(express.urlencoded({ extended: true }));
+  app.use(express.json({ limit: "12mb" }));
+  app.use(express.static("public"));
+
+  const upcomingRuns = () =>
+    [...store.filter("runs", (r) => r.status === "scheduled" && r.date >= new Date().toISOString().slice(0, 10))].sort((a, b) => a.date.localeCompare(b.date));
+
+  // ---------------- Public pages ----------------
+  app.get("/", (req, res) => res.send(views.home({ zones: store.all("zones"), drives: driveProgress(store), runs: upcomingRuns(), smsNumber })));
+
+  app.get("/give", (req, res) => res.send(views.giveForm({ zones: store.all("zones") })));
+
+  app.post("/give", upload.single("photo"), async (req, res) => {
+    const { description = "", condition = "", zip: zipRaw, phone: phoneRaw, delivery = "pickup", address = "" } = req.body;
+    const zip = normalizeZip(zipRaw);
+    const phone = normalizePhone(phoneRaw);
+    const zone = zoneForZip(store, zip);
+    if (!zip || !phone) return res.status(400).send(views.giveForm({ zones: store.all("zones"), error: "Please enter a 5-digit zip code and a mobile number." }));
+    let donor = store.find("donors", (d) => d.phone === phone) || store.insert("donors", { phone, opted_out: false, donations: 0 }, "dnr");
+    store.update("donors", donor.id, { zip, zone_id: zone?.id || null, address: address || donor.address || null, waitlist: !zone });
+    if (!zone) return res.send(views.layout("Thanks", `<h1>Thanks!</h1><p>We're not in ${views.esc(zip)} yet — we'll text you when we launch nearby.</p>`));
+    if (delivery === "pickup" && !(address || donor.address)) {
+      return res.status(400).send(views.giveForm({ zones: store.all("zones"), error: "Add your street address so a volunteer can pick it up (or choose drop-off)." }));
+    }
+
+    const images = req.file && /^image\/(jpeg|png|gif|webp)$/.test(req.file.mimetype) ? [{ mediaType: req.file.mimetype, data: req.file.buffer.toString("base64") }] : [];
+    if (!images.length && !description.trim()) return res.status(400).send(views.giveForm({ zones: store.all("zones"), error: "Add a photo or a short description." }));
+    const result = await classify({ text: `${description}${condition ? ` (condition: ${condition})` : ""}`, images });
+
+    const run = delivery === "pickup" ? nextRun(store, zone) : null;
+    const lines = [];
+    const dropoffs = new Map();
+    for (const it of result.items.slice(0, 3)) {
+      const item = { ...it, condition: condition || it.condition || "good" };
+      const m = matchItem(store, item, zone.id);
+      const ok = m.type === "need" || m.type === "general";
+      const row = store.insert("items", {
+        donor_id: donor.id, zone_id: zone.id, name: item.name, category: item.category, category_label: CATEGORIES[item.category],
+        quantity: item.quantity, condition: item.condition, sizes: item.sizes, restricted: item.restricted, donor_note: description || null,
+        classified_by: result.source, match_type: m.type, need_id: m.need?.id || null, nonprofit_id: m.nonprofit?.id || null,
+        status: ok ? (run ? "pickup_scheduled" : "dropoff_pledged") : "info_only", run_id: ok && run ? run.id : null,
+      }, "itm");
+      if (ok && m.need) store.update("needs", m.need.id, { qty_pledged: m.need.qty_pledged + (row.quantity || 1) });
+      if (ok && !run) dropoffs.set(m.nonprofit.id, m.nonprofit);
+      lines.push(`${item.quantity > 1 ? `${item.quantity} × ` : ""}${item.name}: ${m.message}`);
+    }
+    const anyOk = store.filter("items", (i) => i.donor_id === donor.id && i.run_id === run?.id).length > 0;
+    res.send(views.giveResult({ lines, delivery, run: anyOk ? run : null, zone, dropoffs: [...dropoffs.values()] }));
+  });
+
+  app.get("/volunteer", (req, res) => res.send(views.volunteerPage({ zones: store.all("zones"), runs: upcomingRuns(), done: req.query.done })));
+
+  app.post("/volunteer", (req, res) => {
+    const { name, phone: phoneRaw, vehicle } = req.body;
+    const phone = normalizePhone(phoneRaw);
+    if (!name || !phone) return res.redirect("/volunteer");
+    const vol = store.find("volunteers", (v) => v.phone === phone) || store.insert("volunteers", { name, phone, vehicle }, "vol");
+    const runIds = [].concat(req.body.run_ids || []);
+    for (const id of runIds) {
+      const run = store.get("runs", id);
+      if (run && !run.volunteer_ids.includes(vol.id)) store.update("runs", id, { volunteer_ids: [...run.volunteer_ids, vol.id] });
+    }
+    res.redirect("/volunteer?done=1");
+  });
+
+  // ---------------- SMS: Twilio webhook ----------------
+  // Point your Twilio number's "A message comes in" webhook at POST {PUBLIC_URL}/sms
+  app.post("/sms", async (req, res) => {
+    if (!validTwilioRequest(req)) return res.status(403).send("invalid signature");
+    const images = await fetchTwilioMedia(req.body).catch(() => []);
+    const reply = await handleInbound(store, { phone: req.body.From, text: req.body.Body || "", images });
+    res.type("text/xml").send(twiml(reply));
+  });
+
+  // ---------------- SMS simulator ----------------
+  app.get("/simulator", (req, res) => res.send(views.simulatorPage({ smsNumber })));
+  app.post("/api/sim/send", async (req, res) => {
+    const { phone, text = "", image } = req.body;
+    if (!String(phone || "").startsWith("sim:")) return res.status(400).json({ error: "simulator phone must start with sim:" });
+    const images = [];
+    const m = typeof image === "string" && image.match(/^data:(image\/(?:jpeg|png|gif|webp));base64,(.+)$/);
+    if (m) images.push({ mediaType: m[1], data: m[2] });
+    await handleInbound(store, { phone, text, images });
+    res.json({ log: store.find("conversations", (c) => c.phone === phone)?.log || [] });
+  });
+  app.get("/api/sim/log", (req, res) => res.json({ log: store.find("conversations", (c) => c.phone === req.query.phone)?.log || [] }));
+
+  // ---------------- Coordinator (admin) ----------------
+  const admin = express.Router();
+  admin.use(basicAuth);
+  admin.get("/", (req, res) => res.send(views.adminPage({ store, drives: driveProgress(store), aiOn: aiEnabled(), twilioOn: twilioEnabled() })));
+  admin.get("/runs/:id", (req, res) => {
+    const run = store.get("runs", req.params.id);
+    if (!run) return res.status(404).send("not found");
+    res.send(views.routeSheet({ store, run }));
+  });
+  admin.post("/runs/:id/remind", async (req, res) => {
+    const run = store.get("runs", req.params.id);
+    const zone = store.get("zones", run.zone_id);
+    const donorIds = new Set(store.filter("items", (i) => i.run_id === run.id && i.status === "pickup_scheduled").map((i) => i.donor_id));
+    for (const id of donorIds) {
+      const d = store.get("donors", id);
+      await sendSms(store, d.phone, `Reminder: your ${zone.name} pickup is tomorrow, ${run.window}. ${zone.pickup_instructions} Reply NEW if plans changed.`, { kind: "reminder" });
+    }
+    res.redirect("/admin");
+  });
+  admin.post("/announce", async (req, res) => {
+    const { zone_id, text } = req.body;
+    for (const d of store.filter("donors", (x) => x.zone_id === zone_id && !x.opted_out)) await sendSms(store, d.phone, text, { kind: "announcement" });
+    res.redirect("/admin");
+  });
+  admin.post("/items/:id/picked_up", (req, res) => {
+    store.update("items", req.params.id, { status: "picked_up", picked_up_at: new Date().toISOString() });
+    res.redirect(req.get("Referer") || "/admin");
+  });
+  admin.post("/items/:id/delivered", async (req, res) => {
+    const note = markDelivered(store, req.params.id);
+    if (note) await sendSms(store, note.phone, note.text, { kind: "thank_you" });
+    res.redirect(req.get("Referer") || "/admin");
+  });
+  admin.post("/items/:id/declined", async (req, res) => {
+    const note = markDeclined(store, req.params.id, req.body.reason || "");
+    if (note) await sendSms(store, note.phone, note.text, { kind: "declined" });
+    res.redirect(req.get("Referer") || "/admin");
+  });
+  admin.post("/needs", (req, res) => {
+    const { nonprofit_id, title, category, qty_needed, min_condition, deadline, drive } = req.body;
+    store.insert("needs", { nonprofit_id, title, category, qty_needed: Number(qty_needed) || 1, min_condition, deadline: deadline || null, drive: drive || null, qty_received: 0, qty_pledged: 0, active: true }, "need");
+    res.redirect("/admin");
+  });
+  admin.post("/needs/:id/toggle", (req, res) => {
+    const n = store.get("needs", req.params.id);
+    store.update("needs", n.id, { active: !n.active });
+    res.redirect("/admin");
+  });
+  admin.get("/export.csv", (req, res) => {
+    const cols = ["created_at", "zone_id", "name", "category", "quantity", "condition", "sizes", "restricted", "match_type", "nonprofit_id", "status", "run_id", "classified_by"];
+    const rows = store.all("items").map((i) => cols.map((c) => `"${String(i[c] ?? "").replace(/"/g, '""')}"`).join(","));
+    res.type("text/csv").attachment("items.csv").send([cols.join(","), ...rows].join("\n"));
+  });
+  app.use("/admin", admin);
+
+  return app;
+}
+
+function basicAuth(req, res, next) {
+  const pw = process.env.ADMIN_PASSWORD;
+  if (!pw) return next();
+  const [, b64] = (req.get("Authorization") || "").split(" ");
+  const [, pass] = Buffer.from(b64 || "", "base64").toString().split(":");
+  if (pass === pw) return next();
+  res.set("WWW-Authenticate", 'Basic realm="coordinator"').status(401).send("Coordinator login required");
+}
+
+export function normalizePhone(raw) {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (digits.length === 10) return `+1${digits}`;
+  if (digits.length === 11 && digits.startsWith("1")) return `+${digits}`;
+  return digits.length >= 10 ? `+${digits}` : null;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const port = Number(process.env.PORT || 3000);
+  createApp().listen(port, () => {
+    console.log(`Giving Loop running on http://localhost:${port}`);
+    console.log(`  Claude photo recognition: ${aiEnabled() ? "on" : "off (keyword fallback)"}`);
+    console.log(`  Twilio: ${twilioEnabled() ? "live" : "not configured — texts are simulated"}`);
+  });
+}

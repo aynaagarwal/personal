@@ -1,0 +1,117 @@
+# Giving Loop: neighborhood donation matching (NYC pilot prototype)
+
+Donors **text a photo** of something they'd otherwise throw out. The app works out what the item is, **matches it to a local nonprofit that has asked for it**, and lets the donor choose a **volunteer pickup on the neighborhood's pickup day** or **drop-off**. When the item arrives, the donor gets a thank-you text that says where it went.
+
+Pilot zones: **Park Slope + Prospect Heights** (stoop pickups, Saturday), **Upper West Side** (doorman pickups, Saturday), and **SoHo** (residents and businesses, Wednesday).
+
+> "Giving Loop" is a placeholder name. Set `BRAND_NAME` to rename it. All nonprofits in the seed data are **examples**. Replace them with your real partners and their needs lists before launch.
+
+## What's in the prototype
+
+| Page | Who it's for | What it does |
+|---|---|---|
+| `POST /sms` | Donors (real texts) | Twilio webhook that runs the text conversation |
+| `/simulator` | You | A phone-style UI for testing the text flow without Twilio |
+| `/give` | Donors | Web form alternative to texting (photo, description, zip, pickup or drop-off) |
+| `/volunteer` | Volunteers | Sign up for a zone's pickup run |
+| `/admin` | Coordinator | Stats, drive progress, pickup runs, incoming items, nonprofit needs, zone-wide texts, CSV export |
+| `/admin/runs/:id` | Volunteer driver | Printable route sheet with a Google Maps route link and picked up / delivered buttons |
+
+### The text conversation
+
+```
+Donor: [photo of coats]
+Bot:   Hi! 👋 ... What's your zip code?
+Donor: 11215
+Bot:   Thanks! Looks like: 3 kids winter coats. What sizes are they?
+Donor: 5 and 7, like new
+Bot:   • 3 × kids winter coats: ✅ Brooklyn Family Shelter needs this: "Winter coats, kids sizes 4–14"
+       How should it get there?
+       1 = Volunteer stoop pickup Sat 9am–12pm
+       2 = I'll drop it off myself
+Donor: 1
+Bot:   What's your street address (and apt #)?
+Donor: 412 5th Ave Apt 2
+Bot:   You're on the Sat, Dec 12 pickup... bag it, label it GIVE, put it on your stoop by 9am.
+ ...Saturday...
+Bot:   Your kids winter coats just arrived at Brooklyn Family Shelter. 💛 The Park Slope Coat Drive is now at 23/40!
+```
+
+How the flow is designed:
+- **A photo and a zip code are enough to start.** Anything sent before the zip is remembered, so donors never have to resend it.
+- **The bot asks at most one follow-up question**, and only when the answer changes where the item can go (condition, kids' size, whether it works).
+- **Items are matched to needs first.** Open needs in the same zone come first, then drives, then urgent and least-filled needs. A general reuse partner is the fallback. Worn textiles go to textile recycling.
+- **Items partners won't take get a useful answer**: car seats, cribs, mattresses, large appliances and hazardous waste each get a specific reason and a better place to take them.
+- **Zip codes outside the pilot** go on a waitlist, which shows you where to expand next.
+- Keywords: `NEW` starts over, `DONE` confirms a drop-off, `HELP`, `STOP`.
+
+## Run it
+
+```bash
+npm install
+```
+
+```bash
+npm start
+```
+
+Open http://localhost:3000/simulator and text `11215`, then "bag of kids winter coats".
+
+```bash
+npm test
+```
+
+Data is stored in `data/db.json` and is created and seeded on first run. To reset it:
+
+```bash
+npm run seed
+```
+
+### Turn on photo recognition (Claude)
+
+Without credentials, the app uses a simple keyword matcher on the text and ignores photos. To have Claude read photos:
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...
+```
+
+The app calls `claude-opus-5-5` with structured outputs (`src/classify.js`). If a call fails, it falls back to the keyword matcher, so donors always get an answer.
+
+### Connect a real phone number (Twilio)
+
+1. Buy an SMS/MMS-capable number in Twilio. US numbers need A2P 10DLC registration before sending at volume; start this early, because approval can take a couple of weeks.
+2. Deploy the app somewhere public (Render, Railway, Fly.io) or use a tunnel such as `ngrok http 3000` for testing.
+3. Set the environment variables:
+
+```bash
+export TWILIO_ACCOUNT_SID=AC...
+export TWILIO_AUTH_TOKEN=...
+export TWILIO_FROM_NUMBER=+1917...
+export PUBLIC_URL=https://your-app.example.com
+export ADMIN_PASSWORD=choose-one
+```
+
+4. In Twilio, under Phone Number → Messaging → "A message comes in", set the webhook to `POST https://your-app.example.com/sms`.
+
+`PUBLIC_URL` must match the URL Twilio calls exactly, because the app checks Twilio's request signature. `ADMIN_PASSWORD` protects `/admin` with basic auth. Set it before you deploy.
+
+## Code map
+
+```
+server.js            routes: public pages, /sms webhook, simulator API, /admin
+src/flow.js          the donor conversation state machine, scheduling, delivered/declined
+src/classify.js      photo/text → items (Claude structured outputs, keyword fallback)
+src/match.js         need-led matching + drive progress
+src/categories.js    item categories, restricted items and their messages
+src/seed.js          zones (zips, pickup day/window/instructions), example nonprofits and needs
+src/sms.js           outbound texts (Twilio or simulated), MMS download, signature check
+src/views.js         server-rendered HTML
+src/store.js         JSON-file store (replace with Postgres/Airtable when you outgrow it)
+docs/WORKFLOW.md     how to run the pilot week to week
+```
+
+## Known limits (fine for a pilot, fix before scaling)
+- The JSON-file store is single-process, so run one instance only.
+- Route stops are sorted by zip and then address, not optimized. The Google Maps link handles turn-by-turn directions.
+- Photos are classified but not stored, so volunteers see descriptions, not images.
+- Night-before reminders and zone announcements are sent with buttons on the dashboard, not on a schedule.

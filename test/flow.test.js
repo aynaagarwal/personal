@@ -1,0 +1,125 @@
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+
+process.env.OFFLINE_CLASSIFIER = "1"; // deterministic keyword classifier for tests
+
+const { Store } = await import("../src/store.js");
+const { seed } = await import("../src/seed.js");
+const { handleInbound, markDelivered, markDeclined } = await import("../src/flow.js");
+const { matchItem } = await import("../src/match.js");
+const { keywordClassify } = await import("../src/classify.js");
+
+let store;
+const say = (phone, text, images = []) => handleInbound(store, { phone, text, images });
+
+beforeEach(() => {
+  store = new Store(":memory:");
+  seed(store);
+});
+
+test("happy path: zip → item → condition → pickup → address → delivered thank-you", async () => {
+  const p = "+19175550001";
+  let r = await say(p, "hi");
+  assert.match(r, /zip code/i);
+
+  r = await say(p, "11215");
+  assert.match(r, /Park Slope/);
+
+  r = await say(p, "2 kids winter coats");
+  assert.match(r, /condition/i, "asks one follow-up when condition unknown");
+
+  r = await say(p, "good, sizes 6 and 8");
+  assert.match(r, /Brooklyn Family Shelter|Resettlement/);
+  assert.match(r, /1 = Volunteer stoop pickup/);
+
+  r = await say(p, "1");
+  assert.match(r, /street address/i);
+
+  r = await say(p, "123 7th Ave Apt 4B");
+  assert.match(r, /pickup/i);
+
+  const items = store.filter("items", (i) => i.status === "pickup_scheduled");
+  assert.equal(items.length, 1);
+  assert.equal(items[0].quantity, 2);
+  const need = store.get("needs", items[0].need_id);
+  assert.equal(need.qty_pledged, 2);
+
+  const note = markDelivered(store, items[0].id);
+  assert.match(note.text, /arrived/);
+  assert.equal(store.get("needs", need.id).qty_received, 2);
+  assert.equal(store.get("needs", need.id).qty_pledged, 0);
+});
+
+test("item sent before zip is remembered", async () => {
+  const p = "+19175550002";
+  await say(p, "box of kids books like new");
+  const r = await say(p, "10024");
+  assert.match(r, /West Side Community Pantry/);
+});
+
+test("out-of-area zip joins waitlist", async () => {
+  const p = "+19175550003";
+  await say(p, "hello");
+  const r = await say(p, "11101");
+  assert.match(r, /piloting/);
+  assert.equal(store.find("donors", (d) => d.phone === p).waitlist, true);
+});
+
+test("restricted item gets a helpful answer, not a match", async () => {
+  const p = "+19175550004";
+  await say(p, "10012");
+  const r = await say(p, "old car seat");
+  assert.match(r, /car seat/i);
+  assert.equal(store.filter("items", (i) => i.status === "info_only").length, 1);
+});
+
+test("drop-off path gives address and DONE closes the loop", async () => {
+  const p = "+19175550005";
+  await say(p, "10013");
+  let r = await say(p, "navy suit and blazer, like new");
+  assert.match(r, /Career Closet/);
+  r = await say(p, "2");
+  assert.match(r, /Example Pl/);
+  r = await say(p, "DONE");
+  assert.match(r, /thank you/i);
+  assert.equal(store.filter("items", (i) => i.status === "delivered").length, 1);
+});
+
+test("worn clothing is routed to textile recycling", () => {
+  const m = matchItem(store, { category: "clothing_adult", condition: "worn", quantity: 1 }, "zone_bk");
+  assert.equal(m.type, "recycle");
+});
+
+test("same-zone needs win over other zones", () => {
+  const m = matchItem(store, { category: "coats_winter", condition: "good", quantity: 1 }, "zone_uws");
+  assert.equal(m.nonprofit.zone_id, "zone_uws");
+});
+
+test("unmatched usable item falls back to general reuse partner", () => {
+  const m = matchItem(store, { category: "electronics", condition: "good", quantity: 1 }, "zone_bk");
+  assert.equal(m.type, "general");
+});
+
+test("declining releases the pledge", async () => {
+  const p = "+19175550006";
+  await say(p, "11238");
+  await say(p, "stroller in good shape");
+  await say(p, "2");
+  const item = store.find("items", (i) => i.status === "dropoff_pledged");
+  const before = store.get("needs", item.need_id).qty_pledged;
+  markDeclined(store, item.id, "missing wheel");
+  assert.equal(store.get("needs", item.need_id).qty_pledged, before - 1);
+});
+
+test("STOP opts out", async () => {
+  const p = "+19175550007";
+  const r = await say(p, "STOP");
+  assert.match(r, /unsubscribed/);
+  assert.equal(store.find("donors", (d) => d.phone === p).opted_out, true);
+});
+
+test("keyword classifier recognizes common items", () => {
+  assert.equal(keywordClassify("blue winter parka").items[0].category, "coats_winter");
+  assert.equal(keywordClassify("set of pots and pans").items[0].category, "housewares");
+  assert.equal(keywordClassify("crib").items[0].restricted, "crib");
+});
