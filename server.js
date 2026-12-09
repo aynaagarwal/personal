@@ -1,3 +1,5 @@
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import express from "express";
 import multer from "multer";
 import { Store, normalizeZip, zoneForZip } from "./src/store.js";
@@ -177,7 +179,7 @@ export function normalizePhone(raw) {
   return digits.length >= 10 ? `+${digits}` : null;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const port = Number(process.env.PORT || 3000);
   createApp().listen(port, () => {
     console.log(`Giving Loop running on http://localhost:${port}`);
