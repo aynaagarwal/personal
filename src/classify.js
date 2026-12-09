@@ -5,6 +5,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { CATEGORIES, CATEGORY_KEYS, CONDITIONS, RESTRICTED } from "./categories.js";
 
 const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5-5";
@@ -54,7 +57,15 @@ function getClient() {
 
 export function aiEnabled() {
   if (process.env.OFFLINE_CLASSIFIER === "1") return false;
-  return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_PROFILE || process.env.USE_ANT_PROFILE === "1");
+  return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_PROFILE || process.env.USE_ANT_PROFILE === "1" || antSignedIn());
+}
+
+// True when `ant auth login` has saved a profile on this machine. Only checks
+// that the config file exists; never reads the stored credentials.
+function antSignedIn() {
+  const base = process.env.ANTHROPIC_CONFIG_DIR
+    || (process.platform === "win32" && process.env.APPDATA ? path.join(process.env.APPDATA, "Anthropic") : path.join(os.homedir(), ".config", "anthropic"));
+  return fs.existsSync(path.join(base, "configs", "default.json"));
 }
 
 /**

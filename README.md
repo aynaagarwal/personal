@@ -70,11 +70,25 @@ npm run seed
 
 ### Turn on photo recognition (Claude)
 
-Without credentials, the app uses a simple keyword matcher on the text and ignores photos. To have Claude read photos:
+Without credentials, the app uses a simple keyword matcher on the text and ignores photos. To have Claude read photos, you need a Claude Console account (console.anthropic.com, separate from claude.ai) with credits. Then either:
 
-```bash
-export ANTHROPIC_API_KEY=sk-ant-...
-```
+- **Sign in from your laptop (easiest):** install Anthropic's CLI and sign in once. The app detects the sign-in automatically.
+
+  ```bash
+  brew install anthropics/tap/ant
+  ```
+
+  ```bash
+  ant auth login
+  ```
+
+- **Or use an API key** (required on a server): create one at https://platform.claude.com/settings/keys and set it in the terminal before `npm start`:
+
+  ```bash
+  export ANTHROPIC_API_KEY=sk-ant-...
+  ```
+
+When the server starts, it prints `Claude photo recognition: on` if it found credentials.
 
 The app calls `claude-opus-5-5` with structured outputs (`src/classify.js`). If a call fails, it falls back to the keyword matcher, so donors always get an answer.
 
