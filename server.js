@@ -3,7 +3,8 @@ import { pathToFileURL } from "node:url";
 import express from "express";
 import multer from "multer";
 import { Store, normalizeZip, zoneForZip } from "./src/store.js";
-import { seed, EXAMPLE_NONPROFITS } from "./src/seed.js";
+import { seed, EXAMPLE_NONPROFITS, ZONE_SETTINGS } from "./src/seed.js";
+import { ZONE_DEFAULTS, newRun } from "./src/runs.js";
 import { DROPOFF_SITES } from "./src/dropoff_sites.js";
 import { handleInbound, markDelivered, markDeclined, nextRun, adminResolveInquiry } from "./src/flow.js";
 import { classify, aiEnabled } from "./src/classify.js";
@@ -20,6 +21,14 @@ export function createApp(store = new Store()) {
   const known = Object.fromEntries([...DROPOFF_SITES, ...EXAMPLE_NONPROFITS].map((n) => [n.id, n]));
   for (const np of store.all("nonprofits")) {
     if (np.about === undefined && known[np.id]) Object.assign(np, { about: known[np.id].about, use: known[np.id].use });
+  }
+  // Older data files predate the pickup-coordination settings.
+  for (const z of store.all("zones")) {
+    for (const [k, v] of Object.entries({ ...ZONE_DEFAULTS, ...ZONE_SETTINGS[z.id] })) if (z[k] === undefined) z[k] = v;
+  }
+  for (const r of store.all("runs")) {
+    const zone = store.get("zones", r.zone_id);
+    for (const [k, v] of Object.entries(newRun(zone, r.date))) if (r[k] === undefined) r[k] = v;
   }
   store.save();
 

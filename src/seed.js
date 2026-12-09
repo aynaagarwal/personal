@@ -3,15 +3,30 @@
 // partners (and their real needs lists) before going live.
 import { Store } from "./store.js";
 import { DROPOFF_SITES } from "./dropoff_sites.js";
+import { todayNY, nextDow } from "./time.js";
+import { ZONE_DEFAULTS, ensureRuns } from "./runs.js";
 
-export function nextWeekday(dow, from = new Date()) {
-  // dow: 0=Sun ... 6=Sat. Returns YYYY-MM-DD of the next such day (not today).
-  const d = new Date(from);
-  d.setHours(12, 0, 0, 0);
-  do d.setDate(d.getDate() + 1);
-  while (d.getDay() !== dow);
-  return d.toISOString().slice(0, 10);
+export function nextWeekday(dow, from = null) {
+  // dow: 0=Sun ... 6=Sat. Returns YYYY-MM-DD of the next such day (not today), New York time.
+  const base = from ? (typeof from === "string" ? from.slice(0, 10) : todayNY(from)) : todayNY();
+  return nextDow(base, dow);
 }
+
+/** Per-zone settings added in the pickup-coordination update (also used to backfill older data files). */
+export const ZONE_SETTINGS = {
+  zone_bk: {
+    signup_cutoff: { dow: 4, hour: 20 }, // Thursday 8pm, New York time
+    hub: { name: "PLACEHOLDER: Park Slope hub (to be confirmed)", address: "PLACEHOLDER: hub address, Brooklyn, NY", access_notes: "PLACEHOLDER: who has the key, where to park, where to stack bags" },
+  },
+  zone_uws: {
+    signup_cutoff: { dow: 4, hour: 20 },
+    hub: { name: "PLACEHOLDER: Upper West Side hub (to be confirmed)", address: "PLACEHOLDER: hub address, New York, NY", access_notes: "PLACEHOLDER: who has the key, where to park, where to stack bags" },
+  },
+  zone_soho: {
+    signup_cutoff: { dow: 1, hour: 20 }, // Monday 8pm for Wednesday pickups
+    hub: { name: "PLACEHOLDER: SoHo hub (to be confirmed)", address: "PLACEHOLDER: hub address, New York, NY", access_notes: "PLACEHOLDER: who has the key, where to park, where to stack bags" },
+  },
+};
 
 function daysFromNow(n) {
   const d = new Date();
@@ -114,7 +129,7 @@ export function seed(store) {
       pickup_instructions: "Leave items with your building staff or at your shop's back door labeled GIVE. Businesses: we'll confirm a time the day before.",
     },
   ];
-  zones.forEach((z) => store.insert("zones", z));
+  zones.forEach((z) => store.insert("zones", { ...ZONE_DEFAULTS, ...ZONE_SETTINGS[z.id], ...z }));
 
   EXAMPLE_NONPROFITS.forEach((n) => store.insert("nonprofits", { ...n }));
 
@@ -139,17 +154,8 @@ export function seed(store) {
   ];
   needs.forEach((n) => store.insert("needs", { qty_received: 0, qty_pledged: 0, active: true, ...n }, "need"));
 
-  // --- Next pickup runs per zone ------------------------------------------
-  for (const z of zones) {
-    store.insert("runs", {
-      zone_id: z.id,
-      date: nextWeekday(z.pickup_day),
-      window: z.pickup_window,
-      volunteer_ids: [],
-      capacity_stops: 15,
-      status: "scheduled",
-    }, "run");
-  }
+  // --- Pickup runs for the next few pickup days (more are added as weeks pass) ---
+  for (const z of store.all("zones")) ensureRuns(store, z);
 
   store.save();
   return store;
