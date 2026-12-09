@@ -28,6 +28,7 @@ button { padding: .3rem .6rem; font-size: .85rem; }
 .warn { color: var(--warn); }
 .error { color: var(--err); font-weight: 600; }
 .ok { color: var(--accent); font-weight: 600; }
+.bad { color: var(--err); font-weight: 700; }
 .bar { height: 10px; background: #eee9dc; border-radius: 99px; overflow: hidden; display: flex; margin: .4rem 0; min-width: 120px; }
 .bar .done { background: var(--accent); }
 .bar .pledged { background: var(--accent-2); }

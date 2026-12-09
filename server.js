@@ -14,6 +14,8 @@ import { CATEGORIES } from "./src/categories.js";
 import { sendSms, fetchTwilioMedia, validTwilioRequest, twiml, twilioEnabled } from "./src/sms.js";
 import * as views from "./src/views.js";
 import * as driver from "./src/driver.js";
+import { askDriversToConfirm, textBackups } from "./src/volunteers.js";
+import { todayNY } from "./src/time.js";
 
 export function createApp(store = new Store()) {
   if (!store.all("zones").length) seed(store);
@@ -43,7 +45,7 @@ export function createApp(store = new Store()) {
   app.use(express.static("public"));
 
   const upcomingRuns = () =>
-    [...store.filter("runs", (r) => r.status === "scheduled" && r.date >= new Date().toISOString().slice(0, 10))].sort((a, b) => a.date.localeCompare(b.date));
+    [...store.filter("runs", (r) => r.status === "scheduled" && r.date >= todayNY())].sort((a, b) => a.date.localeCompare(b.date));
 
   // ---------------- Public pages ----------------
   app.get("/", (req, res) => res.send(views.home({ zones: store.all("zones"), drives: driveProgress(store), runs: upcomingRuns(), smsNumber })));
@@ -118,10 +120,16 @@ export function createApp(store = new Store()) {
     const phone = normalizePhone(phoneRaw);
     if (!name || !phone) return res.redirect("/volunteer");
     const vol = store.find("volunteers", (v) => v.phone === phone) || store.insert("volunteers", { name, phone, vehicle }, "vol");
+    // "On call as a backup" puts the chosen runs in backup_ids instead of the driver list.
+    const backup = Boolean(req.body.backup);
+    if (backup) store.update("volunteers", vol.id, { backup: true });
     const runIds = [].concat(req.body.run_ids || []);
     for (const id of runIds) {
       const run = store.get("runs", id);
-      if (run && !run.volunteer_ids.includes(vol.id)) store.update("runs", id, { volunteer_ids: [...run.volunteer_ids, vol.id] });
+      if (!run) continue;
+      const key = backup ? "backup_ids" : "volunteer_ids";
+      const list = run[key] || [];
+      if (!list.includes(vol.id)) store.update("runs", id, { [key]: [...list, vol.id] });
     }
     res.redirect("/volunteer?done=1");
   });
@@ -204,6 +212,14 @@ export function createApp(store = new Store()) {
   admin.post("/runs/:id/remind", async (req, res) => {
     if (!store.get("runs", req.params.id)) return res.status(404).send("not found");
     for (const m of pickupReminders(store, req.params.id)) await sendSms(store, m.phone, m.text, { kind: "reminder" });
+    res.redirect("/admin");
+  });
+  admin.post("/runs/:id/confirm", async (req, res) => {
+    for (const m of askDriversToConfirm(store, req.params.id)) await sendSms(store, m.phone, m.text, { kind: "volunteer" });
+    res.redirect("/admin");
+  });
+  admin.post("/runs/:id/backups", async (req, res) => {
+    for (const m of textBackups(store, req.params.id)) await sendSms(store, m.phone, m.text, { kind: "volunteer" });
     res.redirect("/admin");
   });
   admin.post("/announce", async (req, res) => {

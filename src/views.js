@@ -2,6 +2,8 @@
 import { CATEGORIES, CONDITIONS } from "./categories.js";
 import { BRAND } from "./flow.js";
 import { remaining, inquiryEmail } from "./match.js";
+import { runLoad } from "./runs.js";
+import { confirmedCount, DRIVERS_NEEDED } from "./volunteers.js";
 
 export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -99,18 +101,19 @@ export function volunteerPage({ zones, runs, done }) {
   return layout(
     "Volunteer",
     `<h1>Drive a Giving Saturday route</h1>
-    <p class="lead">Routes are 2–3 hours, 8–15 stops, all in one neighborhood, ending at the nonprofit. Car, cargo bike, or a sturdy hand truck all work.</p>
+    <p class="lead">Routes are 2–3 hours, 8–15 stops, all in one neighborhood, ending at the neighborhood hub (or the nonprofits). Two drivers per run. Car, cargo bike, or a sturdy hand truck all work.</p>
     ${done ? `<p class="ok">You're signed up — we'll text you the route sheet the night before. Thank you!</p>` : ""}
     <form method="post" action="/volunteer" class="form">
       <label>Name <input name="name" required></label>
       <label>Mobile number <input name="phone" type="tel" required></label>
       <label>How will you carry things?
         <select name="vehicle"><option value="car">Car / SUV</option><option value="van">Van or pickup truck</option><option value="cargo_bike">Cargo bike</option><option value="on_foot">On foot with a cart/hand truck</option></select></label>
+      <label class="inline"><input type="checkbox" name="backup" value="1"> I can be on call as a backup <span class="muted">(we'll text you only if a driver drops out)</span></label>
       <fieldset><legend>Which runs can you do?</legend>
         ${runs
           .map((r) => {
             const z = zones.find((x) => x.id === r.zone_id);
-            return `<label class="inline"><input type="checkbox" name="run_ids" value="${r.id}"> ${esc(z?.name)} — ${fmtDate(r.date)}, ${esc(r.window.replace(/^\w+ /, ""))} <span class="muted">(${r.volunteer_ids.length} signed up)</span></label>`;
+            return `<label class="inline"><input type="checkbox" name="run_ids" value="${r.id}"> ${esc(z?.name)} — ${fmtDate(r.date)}, ${esc(r.window.replace(/^\w+ /, ""))} <span class="muted">(${r.volunteer_ids.length} driving${r.backup_ids?.length ? `, ${r.backup_ids.length} on call` : ""})</span></label>`;
           })
           .join("")}
       </fieldset>
@@ -180,15 +183,26 @@ export function adminPage({ store, drives, aiOn, twilioOn }) {
     <h2>Drives</h2>${driveCards(drives) || '<p class="muted">No drives yet.</p>'}
 
     <h2>Upcoming pickup runs</h2>
-    <table><thead><tr><th>Zone</th><th>Date</th><th>Stops</th><th>Items</th><th>Volunteers</th><th></th></tr></thead><tbody>
+    <table><thead><tr><th>Zone</th><th>Date</th><th>Stops</th><th>Load</th><th>Drivers</th><th>Confirmed</th><th></th></tr></thead><tbody>
     ${runs
       .map((r) => {
         const its = store.filter("items", (i) => i.run_id === r.id);
         const stops = new Set(its.map((i) => i.donor_id)).size;
         const vols = r.volunteer_ids.map((id) => store.get("volunteers", id)?.name).filter(Boolean);
+        const ok = confirmedCount(r);
+        const backups = (r.backup_ids || []).filter((id) => !r.volunteer_ids.includes(id)).length;
+        const driverName = (id) => {
+          const name = store.get("volunteers", id)?.name;
+          const c = r.confirmations?.[id];
+          return name ? `${esc(name)}${c === "yes" ? " ✓" : c === null ? ' <span class="muted">(asked)</span>' : ""}` : "";
+        };
         return `<tr><td>${esc(zoneName(r.zone_id))}</td><td>${fmtDate(r.date)} <span class="muted">${esc(r.window.replace(/^\w+ /, ""))}</span></td>
-        <td>${stops}/${r.capacity_stops}</td><td>${its.length}</td><td>${vols.length ? vols.map(esc).join(", ") : '<span class="warn">none yet</span>'}</td>
+        <td>${stops}/${r.capacity_stops}</td><td>${runLoad(store, r)}/${r.capacity_units} units<br><span class="small muted">${its.length} items</span></td>
+        <td>${vols.length ? r.volunteer_ids.map(driverName).filter(Boolean).join(", ") : '<span class="warn">none yet</span>'}${backups ? `<br><span class="small muted">${backups} backup${backups > 1 ? "s" : ""} on call</span>` : ""}</td>
+        <td><b class="${ok < DRIVERS_NEEDED ? "bad" : "ok"}">${ok}/${DRIVERS_NEEDED}</b></td>
         <td class="actions"><a href="/admin/runs/${r.id}">Route sheet</a>
+        <form method="post" action="/admin/runs/${r.id}/confirm"><button title="Text each assigned driver to reply YES or NO">Ask drivers to confirm</button></form>
+        ${backups && r.volunteer_ids.length < DRIVERS_NEEDED ? `<form method="post" action="/admin/runs/${r.id}/backups"><button title="First backup to reply YES joins the run">Text backups</button></form>` : ""}
         <form method="post" action="/admin/runs/${r.id}/remind"><button title="Night-before reminder to donors on this run">Send reminders</button></form></td></tr>`;
       })
       .join("")}</tbody></table>

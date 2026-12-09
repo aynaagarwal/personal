@@ -356,3 +356,103 @@ test("Picked up, then Unloaded at hub moves the run's items to at_hub", async ()
   assert.equal(itemsOf("sim:d1")[0].status, "at_hub");
   assert.equal(itemsOf("sim:d2")[0].status, "pickup_scheduled", "not picked up, so not at the hub");
 });
+
+// --- 6. Volunteers ------------------------------------------------------------
+
+const vols = await import("../src/volunteers.js");
+
+function volunteer(name, phone, runIds, { backup = false } = {}) {
+  const v = store.insert("volunteers", { name, phone, vehicle: "car", backup }, "vol");
+  for (const id of runIds) {
+    const r = store.get("runs", id);
+    const key = backup ? "backup_ids" : "volunteer_ids";
+    store.update("runs", id, { [key]: [...(r[key] || []), v.id] });
+  }
+  return v;
+}
+const bkRun = () => store.filter("runs", (r) => r.zone_id === "zone_bk").sort((a, b) => a.date.localeCompare(b.date))[0];
+
+test("drivers confirm with YES; NO frees their spot", async () => {
+  const run = bkRun();
+  const ana = volunteer("Ana", "sim:v1", [run.id]);
+  const ben = volunteer("Ben", "sim:v2", [run.id]);
+  const texts = vols.askDriversToConfirm(store, run.id);
+  assert.deepEqual(texts.map((t) => t.phone), ["sim:v1", "sim:v2"]);
+  assert.equal(texts[0].text, "Reply YES to confirm your Park Slope + Prospect Heights pickup on Sat, Dec 12, or NO if you can't make it.");
+
+  let r = await say("sim:v1", "Yes!");
+  assert.match(r, /You're confirmed/);
+  assert.equal(vols.confirmedCount(store.get("runs", run.id)), 1);
+  assert.equal(stateOf("sim:v1"), "start", "the donor flow never saw it");
+
+  r = await say("sim:v2", "no sorry");
+  assert.match(r, /find someone to cover/);
+  const after = store.get("runs", run.id);
+  assert.deepEqual(after.volunteer_ids, [ana.id], "NO frees the spot");
+  assert.equal(after.confirmations[ben.id], "no");
+
+  // A later YES/NO with nothing pending goes to the donor flow as usual.
+  r = await say("sim:v1", "yes");
+  assert.doesNotMatch(r, /confirmed/);
+});
+
+test("STOP and HELP from a volunteer still behave exactly as before", async () => {
+  const run = bkRun();
+  volunteer("Ana", "sim:v1", [run.id]);
+  vols.askDriversToConfirm(store, run.id);
+  assert.match(await say("sim:v1", "HELP"), /HELP|help|STOP/);
+  assert.equal(store.get("runs", run.id).confirmations[store.find("volunteers", (v) => v.phone === "sim:v1").id], null, "still pending");
+});
+
+test("the dashboard shows confirmed drivers out of 2, red when short", async () => {
+  const run = bkRun();
+  volunteer("Ana", "sim:v1", [run.id]);
+  vols.askDriversToConfirm(store, run.id);
+  await say("sim:v1", "yes");
+  const { adminPage } = await import("../src/views.js");
+  const html = adminPage({ store, drives: [], aiOn: false, twilioOn: false });
+  assert.match(html, /<b class="bad">1\/2<\/b>/);
+  assert.match(html, /<b class="bad">0\/2<\/b>/);
+});
+
+test("Text backups: the first YES joins the run and the others hear it's covered", async () => {
+  const run = bkRun();
+  const ana = volunteer("Ana", "sim:v1", [run.id]);
+  volunteer("Ben", "sim:v2", [run.id]);
+  vols.askDriversToConfirm(store, run.id);
+  await say("sim:v1", "yes");
+  await say("sim:v2", "no"); // spot opens
+  const cara = volunteer("Cara", "sim:b1", [run.id], { backup: true });
+  volunteer("Dev", "sim:b2", [run.id], { backup: true });
+  volunteer("Eli", "sim:b3", [run.id], { backup: true });
+
+  const asks = vols.textBackups(store, run.id);
+  assert.equal(asks.length, 3);
+  assert.match(asks[0].text, /Reply YES/);
+  assert.equal(await say("sim:b3", "no"), "No problem, thanks for letting us know!");
+
+  const r = await say("sim:b1", "yes");
+  assert.match(r, /You're on!/);
+  const after = store.get("runs", run.id);
+  assert.deepEqual(after.volunteer_ids, [ana.id, cara.id]);
+  assert.equal(vols.confirmedCount(after), 2);
+  assert.match(outboxTo("sim:b2").at(-1), /is covered, thanks/);
+  assert.equal(outboxTo("sim:b3").length, 0, "the one who said no isn't texted again");
+  assert.doesNotMatch(await say("sim:b2", "yes"), /You're on/, "a late YES doesn't join");
+});
+
+test("the signup form's backup box puts runs on call instead of driving", async () => {
+  const run = bkRun();
+  const app = serve();
+  try {
+    await post(`${app.url}/volunteer`, { name: "Fay", phone: "212-555-0101", vehicle: "car", backup: "1", run_ids: run.id });
+    await post(`${app.url}/volunteer`, { name: "Gus", phone: "212-555-0102", vehicle: "car", run_ids: run.id });
+    assert.match(await (await fetch(`${app.url}/volunteer`)).text(), /I can be on call as a backup/);
+  } finally {
+    app.close();
+  }
+  const after = store.get("runs", run.id);
+  const id = (n) => store.find("volunteers", (v) => v.name === n).id;
+  assert.deepEqual(after.backup_ids, [id("Fay")]);
+  assert.deepEqual(after.volunteer_ids, [id("Gus")]);
+});

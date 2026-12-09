@@ -12,6 +12,8 @@ import { converse } from "./converse.js";
 import { matchItem, inquiryEmail, fallbackFor } from "./match.js";
 import { eligibleRuns, unitsFor } from "./runs.js";
 import { fmtDate, now } from "./time.js";
+import { volunteerReply } from "./volunteers.js";
+import { sendSms } from "./sms.js";
 import { CATEGORIES } from "./categories.js";
 import { NO_FALLBACK_TEXT } from "./dropoff_sites.js";
 
@@ -58,6 +60,14 @@ export async function handleInbound(store, { phone, text = "", images = [] }, { 
   };
   // Keywords carriers and regulators expect to behave exactly the same every time.
   const keyword = ["STOP", "UNSUBSCRIBE", "CANCEL", "QUIT", "START", "UNSTOP", "HELP", "?", "NEW", "RESTART"].includes(cmd);
+  // A driver answering "confirm your pickup?" or a backup request comes before the donor flow.
+  const vol = keyword ? null : volunteerReply(store, phone, body);
+  if (vol) {
+    for (const n of vol.notices) await sendSms(store, n.phone, n.text, { kind: "volunteer" });
+    convo.log.push({ dir: "out", text: vol.reply, at: new Date().toISOString() });
+    store.save();
+    return vol.reply;
+  }
   // One-word pickup commands from our own texts go straight to the script too.
   const command = ["SKIP", "HANDOFF"].includes(cmd);
   const useClaude = mode !== "scripted" && (client || aiEnabled()) && !keyword && !command;
