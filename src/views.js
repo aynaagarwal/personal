@@ -156,7 +156,7 @@ const STATUS_LABEL = {
   inquiry: "Waiting on nonprofit",
 };
 
-export function adminPage({ store, drives, aiOn, twilioOn }) {
+export function adminPage({ store, drives, aiOn, twilioOn, expected = [] }) {
   const zones = store.all("zones");
   const items = [...store.all("items")].sort((a, b) => b.created_at.localeCompare(a.created_at));
   const runs = [...store.filter("runs", (r) => r.status !== "cancelled")].sort((a, b) => a.date.localeCompare(b.date));
@@ -207,6 +207,12 @@ export function adminPage({ store, drives, aiOn, twilioOn }) {
         <form method="post" action="/admin/runs/${r.id}/remind"><button title="Night-before reminder to donors on this run">Send reminders</button></form></td></tr>`;
       })
       .join("")}</tbody></table>
+
+    <h2>Drop-offs expected this week</h2>
+    <p class="small muted">Donors who said they'd drop off themselves. They get one reminder after 2 days; after 7 days with no DONE the pledge is released.</p>
+    ${expected.length ? `<table><thead><tr><th>Nonprofit</th><th>Items</th><th>Pieces</th><th>Reminded</th></tr></thead><tbody>
+    ${expected.map((e) => `<tr><td>${esc(e.nonprofit.name.replace(/^Example: /, ""))}<br><span class="small muted">${esc(e.nonprofit.dropoff_hours || "")}</span></td><td>${e.items}</td><td>${e.pieces}</td><td>${e.reminded}</td></tr>`).join("")}
+    </tbody></table>` : '<p class="muted">None right now.</p>'}
 
     <h2>Announce a Giving Saturday</h2>
     <form method="post" action="/admin/announce" class="form inline-form">

@@ -15,6 +15,7 @@ import { sendSms, fetchTwilioMedia, validTwilioRequest, twiml, twilioEnabled } f
 import * as views from "./src/views.js";
 import * as driver from "./src/driver.js";
 import { askDriversToConfirm, textBackups } from "./src/volunteers.js";
+import { sweep, expectedDropoffs } from "./src/sweep.js";
 import { hubDeliveries, deliveryGroup, markOutForDelivery, markAllDelivered } from "./src/deliveries.js";
 import { todayNY } from "./src/time.js";
 
@@ -204,7 +205,10 @@ export function createApp(store = new Store()) {
   // ---------------- Coordinator (admin) ----------------
   const admin = express.Router();
   admin.use(basicAuth);
-  admin.get("/", (req, res) => res.send(views.adminPage({ store, drives: driveProgress(store), aiOn: aiEnabled(), twilioOn: twilioEnabled() })));
+  admin.get("/", async (req, res) => {
+    await app.locals.sweep();
+    res.send(views.adminPage({ store, drives: driveProgress(store), aiOn: aiEnabled(), twilioOn: twilioEnabled(), expected: expectedDropoffs(store) }));
+  });
   admin.get("/runs/:id", (req, res) => {
     const run = store.get("runs", req.params.id);
     if (!run) return res.status(404).send("not found");
@@ -278,6 +282,11 @@ export function createApp(store = new Store()) {
   });
   app.use("/admin", admin);
 
+  // Quiet drop-off pledges: reminder at 2 days, release at 7. Runs hourly and on each admin page load.
+  app.locals.sweep = async () => {
+    for (const m of sweep(store, now())) await sendSms(store, m.phone, m.text, { kind: m.kind });
+  };
+  app.locals.store = store;
   return app;
 }
 
@@ -299,7 +308,9 @@ export function normalizePhone(raw) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const port = Number(process.env.PORT || 3000);
-  createApp().listen(port, () => {
+  const app = createApp();
+  setInterval(() => app.locals.sweep().catch((err) => console.error("[sweep]", err.message)), 60 * 60 * 1000).unref();
+  app.listen(port, () => {
     console.log(`Giving Loop running on http://localhost:${port}`);
     console.log(`  Claude photo recognition: ${aiEnabled() ? "on" : "off (keyword fallback)"}`);
     console.log(`  Conversation: ${aiEnabled() && process.env.CONVERSATION_MODE !== "scripted" ? "Claude (adapts to what donors type)" : "scripted"}`);

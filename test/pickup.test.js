@@ -515,3 +515,66 @@ test("a nonprofit declining an item at the hub releases the pledge", async () =>
   assert.equal(store.get("items", item.id).status, "declined");
   assert.equal(store.get("needs", item.need_id).qty_pledged, before - item.quantity);
 });
+
+// --- 8. Quiet drop-off pledges ------------------------------------------------
+
+const { sweep, EXPIRED_TEXT } = await import("../src/sweep.js");
+
+async function dropoffPledge(phone) {
+  await say(phone, "11215");
+  await say(phone, "2 kids winter coats, good");
+  const r = await say(phone, "2");
+  assert.match(r, /Here's where to bring it/);
+  return itemsOf(phone)[0];
+}
+const at = (iso) => new Date(iso);
+
+test("a quiet drop-off pledge gets one reminder at 2 days and expires at 7", async () => {
+  const item = await dropoffPledge("sim:q1");
+  const need = store.get("needs", item.need_id);
+  const pledged = need.qty_pledged;
+
+  assert.deepEqual(sweep(store, at("2026-12-11T16:59:00Z")), [], "not yet 2 days");
+  let out = sweep(store, at("2026-12-11T17:00:00Z"));
+  assert.equal(out.length, 1);
+  assert.match(out[0].text, /friendly reminder/);
+  assert.match(out[0].text, /Hours:/);
+  assert.match(out[0].text, /📍/);
+  assert.deepEqual(sweep(store, at("2026-12-12T17:00:00Z")), [], "the reminder only goes once");
+
+  out = sweep(store, at("2026-12-16T17:00:00Z"));
+  assert.deepEqual(out.map((m) => m.text), [EXPIRED_TEXT]);
+  assert.equal(store.get("items", item.id).status, "pledge_expired");
+  assert.equal(store.get("needs", need.id).qty_pledged, pledged - item.quantity, "the pledge is released");
+  assert.ok(store.get("items", item.id).expired_notice_at);
+  assert.notEqual(stateOf("sim:q1"), "dropoff_pledged");
+  assert.deepEqual(sweep(store, at("2026-12-20T17:00:00Z")), [], "the expiry text only goes once");
+});
+
+test("DONE before the sweep means no reminder, and opted-out donors get no texts", async () => {
+  await dropoffPledge("sim:q2");
+  await say("sim:q2", "DONE");
+  assert.deepEqual(sweep(store, at("2026-12-20T17:00:00Z")), []);
+
+  const item = await dropoffPledge("sim:q3");
+  await say("sim:q3", "STOP");
+  assert.deepEqual(sweep(store, at("2026-12-11T18:00:00Z")), []);
+  assert.deepEqual(sweep(store, at("2026-12-17T18:00:00Z")), []);
+  assert.equal(store.get("items", item.id).status, "pledge_expired", "still released so the need reopens");
+});
+
+test("the admin page runs the sweep and shows drop-offs expected this week", async () => {
+  await dropoffPledge("sim:q4");
+  const app = serve();
+  try {
+    let html = await (await fetch(`${app.url}/admin`)).text();
+    assert.match(html, /Drop-offs expected this week/);
+    assert.match(html, /<td>1<\/td><td>2<\/td><td>0<\/td>/);
+    setNow("2026-12-11T18:00:00Z");
+    html = await (await fetch(`${app.url}/admin`)).text();
+    assert.match(outboxTo("sim:q4").at(-1), /friendly reminder/);
+    assert.match(html, /<td>1<\/td><td>2<\/td><td>1<\/td>/);
+  } finally {
+    app.close();
+  }
+});
