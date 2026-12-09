@@ -7,7 +7,7 @@ import { seed, EXAMPLE_NONPROFITS, ZONE_SETTINGS } from "./src/seed.js";
 import { ZONE_DEFAULTS, newRun, unitsFor } from "./src/runs.js";
 import { now } from "./src/time.js";
 import { DROPOFF_SITES } from "./src/dropoff_sites.js";
-import { handleInbound, markDelivered, markDeclined, nextRun, adminResolveInquiry, tooBigForPickup } from "./src/flow.js";
+import { handleInbound, markDelivered, markDeclined, nextRun, adminResolveInquiry, tooBigForPickup, pickupReminders } from "./src/flow.js";
 import { classify, aiEnabled, guessSize } from "./src/classify.js";
 import { matchItem, driveProgress, inquiryEmail } from "./src/match.js";
 import { CATEGORIES } from "./src/categories.js";
@@ -164,13 +164,8 @@ export function createApp(store = new Store()) {
     res.send(views.routeSheet({ store, run }));
   });
   admin.post("/runs/:id/remind", async (req, res) => {
-    const run = store.get("runs", req.params.id);
-    const zone = store.get("zones", run.zone_id);
-    const donorIds = new Set(store.filter("items", (i) => i.run_id === run.id && i.status === "pickup_scheduled").map((i) => i.donor_id));
-    for (const id of donorIds) {
-      const d = store.get("donors", id);
-      await sendSms(store, d.phone, `Reminder: your ${zone.name} pickup is tomorrow, ${run.window}. ${zone.pickup_instructions} Reply NEW if plans changed.`, { kind: "reminder" });
-    }
+    if (!store.get("runs", req.params.id)) return res.status(404).send("not found");
+    for (const m of pickupReminders(store, req.params.id)) await sendSms(store, m.phone, m.text, { kind: "reminder" });
     res.redirect("/admin");
   });
   admin.post("/announce", async (req, res) => {

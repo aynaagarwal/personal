@@ -58,7 +58,9 @@ export async function handleInbound(store, { phone, text = "", images = [] }, { 
   };
   // Keywords carriers and regulators expect to behave exactly the same every time.
   const keyword = ["STOP", "UNSUBSCRIBE", "CANCEL", "QUIT", "START", "UNSTOP", "HELP", "?", "NEW", "RESTART"].includes(cmd);
-  const useClaude = mode !== "scripted" && (client || aiEnabled()) && !keyword;
+  // One-word pickup commands from our own texts go straight to the script too.
+  const command = ["SKIP", "HANDOFF"].includes(cmd);
+  const useClaude = mode !== "scripted" && (client || aiEnabled()) && !keyword && !command;
   const reply = useClaude
     ? await converse({ store, phone, body, images, step, engine: engineFor(store), brand: BRAND, client })
     : await step(body, images);
@@ -92,6 +94,7 @@ function engineFor(store) {
       if (!items.length) return null;
       return yes ? confirmInquiries(store, convo(phone), d, items) : rerouteInquiries(store, convo(phone), d, items);
     },
+    hasScheduledPickup: (phone) => scheduledPickups(store, donor(phone)).length > 0,
     hasPledgedDropoffs: (phone) => store.filter("items", (i) => i.donor_id === donor(phone).id && i.status === "dropoff_pledged").length > 0,
     details(phone) {
       const d = donor(phone);
@@ -144,6 +147,9 @@ async function route(store, convo, donor, body, cmd, images) {
     setState(store, convo, donor.zone_id ? "awaiting_item" : "start", { draft: null, pending_text: null });
     return donor.zone_id ? "Fresh start! Send a photo (or a quick description) of what you'd like to give." : "Fresh start! What's your zip code?";
   }
+
+  if (cmd === "SKIP") return skipPickup(store, convo, donor);
+  if (cmd === "HANDOFF" || cmd === "HAND OFF") return requestHandoff(store, donor);
 
   // Replies about items we asked a nonprofit about ("close" matches)
   const inquiries = store.filter("items", (i) => i.donor_id === donor.id && i.status === "inquiry");
@@ -452,17 +458,56 @@ const pickupUnits = (store, zone, ids) =>
 function bookPickup(store, convo, donor, zone, run, ids) {
   const items = ids.map((id) => store.get("items", id));
   const big = items.filter((i) => tooBigForPickup(zone, i));
+  // SoHo business stops are always hand-offs; elsewhere a donor can ask for one.
+  const handoff = zone.pickup_model === "business";
   for (const item of items.filter((i) => !big.includes(i))) {
-    store.update("items", item.id, { status: "pickup_scheduled", run_id: run.id });
+    store.update("items", item.id, { status: "pickup_scheduled", run_id: run.id, ...(handoff ? { handoff: true } : {}) });
     pledge(store, item);
   }
   setState(store, convo, "done", { draft: null });
   let text = `You're on the ${fmtDate(run.date)} pickup (${run.window.replace(/^\w+ /, "")}). 🙌\n${zone.pickup_instructions}\nWe'll text a reminder the night before and let you know where it ends up.`;
+  text += handoff
+    ? "\nYour driver will text when they're about 10 minutes away so you can hand it over."
+    : "\nNeed to hand it over in person? Reply HANDOFF and your driver will text when they're close.";
   if (big.length) {
     text += `\n\nYour ${big.map((i) => i.name).join(", ")} ${big.length > 1 ? "are" : "is"} ${TOO_BIG_REASON}. ${dropoffDetails(store, big.map((i) => i.id))}`;
     setState(store, convo, "dropoff_pledged", { draft: null });
   }
   return text;
+}
+
+const scheduledPickups = (store, donor) => store.filter("items", (i) => i.donor_id === donor.id && i.status === "pickup_scheduled");
+
+/** SKIP: move the donor's next pickup to the next run that's open and has room. */
+function skipPickup(store, convo, donor) {
+  const items = scheduledPickups(store, donor);
+  if (!items.length) return "You don't have a pickup scheduled right now. Send a photo anytime you have something to give.";
+  const current = store.get("runs", items.map((i) => i.run_id).sort((a, b) => store.get("runs", a).date.localeCompare(store.get("runs", b).date))[0]);
+  const moving = items.filter((i) => i.run_id === current.id);
+  const zone = store.get("zones", current.zone_id);
+  const [next] = eligibleRuns(store, zone, { units: moving.reduce((s, i) => s + unitsFor(i), 0), donorId: donor.id, after: current.date, limit: 1 });
+  if (!next) return `Sorry, the pickups after ${fmtDate(current.date)} are full. You can keep ${fmtDate(current.date)}, or reply NEW to start over and choose drop-off.`;
+  for (const i of moving) store.update("items", i.id, { run_id: next.id, skipped_from: current.id });
+  return `No problem! You're moved to the ${fmtDate(next.date)} pickup (${next.window.replace(/^\w+ /, "")}). We'll remind you the night before.`;
+}
+
+/** HANDOFF: the donor wants to hand items over in person, so the driver texts on the way. */
+function requestHandoff(store, donor) {
+  const items = scheduledPickups(store, donor);
+  if (!items.length) return "You don't have a pickup scheduled right now. Send a photo anytime you have something to give.";
+  for (const i of items) store.update("items", i.id, { handoff: true });
+  return "Got it! Your driver will text when they're about 10 minutes away so you can hand it over in person.";
+}
+
+/** The night-before reminder for each donor on a run. */
+export function pickupReminders(store, runId) {
+  const run = store.get("runs", runId);
+  const zone = store.get("zones", run.zone_id);
+  const donorIds = [...new Set(store.filter("items", (i) => i.run_id === run.id && i.status === "pickup_scheduled").map((i) => i.donor_id))];
+  return donorIds.map((id) => store.get("donors", id)).filter((d) => !d.opted_out).map((d) => ({
+    phone: d.phone,
+    text: `Reminder: your ${zone.name} pickup is tomorrow, ${run.window}. ${zone.pickup_instructions} Reply SKIP if it won't be ready and we'll move you to next week.`,
+  }));
 }
 
 function scheduleDropoff(store, convo, donor) {

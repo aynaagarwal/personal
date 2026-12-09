@@ -38,6 +38,7 @@ How to work:
 - Pickup or drop-off → choose_delivery. Street address → save_address.
 - Picking one of the pickup dates we offered ("the 19th works", "next week") → choose_pickup_date with its option number. Donors never choose a time of day: each neighborhood has one pickup window.
 - The nonprofit we asked said yes or no, or the donor would rather not wait → nonprofit_replied.
+- Their pickup won't be ready, or they want a later week → skip_pickup. They want to hand it over in person, or ask the driver to text first → request_handoff.
 - They've dropped it off → confirm_dropped_off. Wants to cancel and start fresh → start_over.
 - Questions about where, when, hours, what a place takes, their pickup date → get_details.
 - Asks us to stop texting → opt_out.
@@ -63,6 +64,8 @@ const TOOLS = [
   { name: "answer_followup", description: "Give the donor's answer to our follow-up question about the item(s) (condition, size).", input_schema: obj({ answer: { type: "string" } }) },
   { name: "choose_delivery", description: "Donor chose how matched items get there: volunteer pickup or drop off themselves.", input_schema: obj({ method: { type: "string", enum: ["pickup", "dropoff"] } }) },
   { name: "choose_pickup_date", description: "Donor picked one of the pickup dates we offered: option 1 (the earlier date) or 2 (the later one).", input_schema: obj({ option: { type: "integer", enum: [1, 2] } }) },
+  { name: "skip_pickup", description: "Move the donor's scheduled pickup to the next pickup that still has room (their items won't be ready, or they'll be away).", input_schema: obj() },
+  { name: "request_handoff", description: "Donor wants to hand items to the driver in person: the driver will text when they're about 10 minutes away.", input_schema: obj() },
   { name: "save_address", description: "Save the donor's street address (and apt #) for a volunteer pickup.", input_schema: obj({ address: { type: "string" } }) },
   { name: "nonprofit_replied", description: "For items where we told the donor to ask the nonprofit first: 'yes' if the nonprofit will take it; 'no' if they won't, or the donor would rather send it elsewhere.", input_schema: obj({ answer: { type: "string", enum: ["yes", "no"] } }) },
   { name: "confirm_dropped_off", description: "Donor says they've dropped off their items.", input_schema: obj() },
@@ -175,6 +178,12 @@ async function runTool(name, input, { store, phone, images, step, engine }) {
     case "choose_pickup_date":
       if (s() !== "awaiting_pickup_date") return { error: "We haven't offered pickup dates yet. They need to choose pickup first." };
       return done(String(input.option === 2 ? 2 : 1));
+    case "skip_pickup":
+      if (!engine.hasScheduledPickup(phone)) return { error: "They have no pickup scheduled to move." };
+      return done("SKIP");
+    case "request_handoff":
+      if (!engine.hasScheduledPickup(phone)) return { error: "They have no pickup scheduled, so there's nothing to hand over yet." };
+      return done("HANDOFF");
     case "save_address": {
       if (s() !== "awaiting_address") return { error: "We only take an address after they choose pickup." };
       const address = String(input.address || "").trim();

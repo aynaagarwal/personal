@@ -161,3 +161,47 @@ test("size is folded into the one follow-up question, never asked separately", a
   assert.match(r, /How should it get there/);
   assert.equal(itemsOf("sim:carrier")[0].size, "bag");
 });
+
+// --- 4. Reminders, SKIP and hand-offs ----------------------------------------
+
+test("night-before reminder offers SKIP, and SKIP moves the pickup a week", async () => {
+  await coatsReady("sim:skip");
+  let r = await say("sim:skip", "1");
+  assert.match(r, /Reply HANDOFF/);
+  const item = itemsOf("sim:skip")[0];
+  const run12 = store.get("runs", item.run_id);
+  const [reminder] = flow.pickupReminders(store, run12.id);
+  assert.equal(reminder.phone, "sim:skip");
+  assert.match(reminder.text, /Reply SKIP if it won't be ready and we'll move you to next week/);
+
+  setNow("2026-12-11T23:00:00Z"); // Fri 6pm NY, after the reminder: the 12th's cutoff has passed
+  r = await say("sim:skip", "SKIP");
+  assert.match(r, /moved to the Sat, Dec 19 pickup/);
+  const moved = store.get("items", item.id);
+  assert.equal(store.get("runs", moved.run_id).date, "2026-12-19");
+  assert.equal(moved.status, "pickup_scheduled");
+  assert.equal(flow.pickupReminders(store, run12.id).length, 0, "no reminder for the old run");
+});
+
+test("SKIP with no pickup scheduled explains kindly", async () => {
+  await say("sim:noskip", "11215");
+  const r = await say("sim:noskip", "skip");
+  assert.match(r, /don't have a pickup scheduled/);
+});
+
+test("HANDOFF marks the pickup as a hand-off; SoHo business stops always are", async () => {
+  await coatsReady("sim:ho");
+  await say("sim:ho", "1");
+  const r = await say("sim:ho", "HANDOFF");
+  assert.match(r, /driver will text/);
+  assert.equal(itemsOf("sim:ho")[0].handoff, true);
+
+  await say("sim:soho", "10012");
+  await say("sim:soho", "3 kids winter coats, good");
+  await say("sim:soho", "1");
+  let s = await say("sim:soho", "130 Prince St");
+  s = await say("sim:soho", "1");
+  assert.match(s, /about 10 minutes away/);
+  assert.doesNotMatch(s, /Reply HANDOFF/);
+  assert.equal(itemsOf("sim:soho")[0].handoff, true);
+});
