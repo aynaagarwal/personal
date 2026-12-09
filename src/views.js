@@ -198,7 +198,7 @@ export function adminPage({ store, drives, aiOn, twilioOn, expected = [] }) {
           return name ? `${esc(name)}${c === "yes" ? " ✓" : c === null ? ' <span class="muted">(asked)</span>' : ""}` : "";
         };
         return `<tr><td>${esc(zoneName(r.zone_id))}</td><td>${fmtDate(r.date)} <span class="muted">${esc(r.window.replace(/^\w+ /, ""))}</span></td>
-        <td>${stops}/${r.capacity_stops}</td><td>${runLoad(store, r)}/${r.capacity_units} units<br><span class="small muted">${its.length} items</span></td>
+        <td>${stops}/${r.capacity_stops}</td><td>${runLoad(store, r).units}/${r.capacity_units} units<br><span class="small muted">${its.length} item${its.length === 1 ? "" : "s"}</span></td>
         <td>${vols.length ? r.volunteer_ids.map(driverName).filter(Boolean).join(", ") : '<span class="warn">none yet</span>'}${backups ? `<br><span class="small muted">${backups} backup${backups > 1 ? "s" : ""} on call</span>` : ""}</td>
         <td><b class="${ok < DRIVERS_NEEDED ? "bad" : "ok"}">${ok}/${DRIVERS_NEEDED}</b></td>
         <td class="actions"><a href="/admin/runs/${r.id}">Route sheet</a>

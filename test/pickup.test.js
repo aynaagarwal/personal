@@ -413,6 +413,9 @@ test("the dashboard shows confirmed drivers out of 2, red when short", async () 
   const html = adminPage({ store, drives: [], aiOn: false, twilioOn: false });
   assert.match(html, /<b class="bad">1\/2<\/b>/);
   assert.match(html, /<b class="bad">0\/2<\/b>/);
+  assert.doesNotMatch(html, /object Object/);
+  await bookedRun(); // 2 stops of coats = 2 units
+  assert.match(adminPage({ store, drives: [], aiOn: false, twilioOn: false }), /2\/30 units/);
 });
 
 test("Text backups: the first YES joins the run and the others hear it's covered", async () => {
