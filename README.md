@@ -41,7 +41,7 @@ How the flow is designed:
 - **A photo and a zip code are enough to start.** Anything sent before the zip is remembered, so donors never have to resend it.
 - **The bot asks at most one follow-up question**, and only when the answer changes where the item can go (condition, kids' size, whether it works).
 - **Exact matches go straight through; close matches are checked first.** If an item is in the right category but isn't on the nonprofit's list (a pillow, when they asked for sheets, towels and blankets), the donor gets the nonprofit's phone, email and a link to a pre-written email (`/ask/:id`). The donor replies YES once the nonprofit agrees, or OTHER to send the item to the general reuse partner. A coordinator can do the same from the dashboard with "They said yes" / "They said no". Each need has an `accepts` list of item words that defines an exact match.
-- **Items are matched to needs first.** Open needs in the same zone come first, then drives, then urgent and least-filled needs. A general reuse partner is the fallback. Worn textiles go to textile recycling.
+- **Items are matched to needs first.** Open needs in the same zone come first, then drives, then urgent and least-filled needs. When no nonprofit asked for an item, it goes to a **fallback drop-off site in the donor's own neighborhood** that takes that kind of item (`src/dropoff_sites.js`: Housing Works, Big Reuse, Little Essentials, Cathedral Community Cares, the Bowery Mission and others). Worn textiles go to the neighborhood's Greenmarket textile collection. If nothing local fits, the donor is pointed to donateNYC.
 - **Items partners won't take get a useful answer**: car seats, cribs, mattresses, large appliances and hazardous waste each get a specific reason and a better place to take them.
 - **Zip codes outside the pilot** go on a waitlist, which shows you where to expand next.
 - Keywords: `NEW` starts over, `DONE` confirms a drop-off, `YES` / `OTHER` answer a close match, `HELP`, `STOP`.
@@ -104,6 +104,7 @@ src/flow.js          the donor conversation state machine, scheduling, delivered
 src/classify.js      photo/text → items (Claude structured outputs, keyword fallback)
 src/match.js         need-led matching + drive progress
 src/categories.js    item categories, restricted items and their messages
+src/dropoff_sites.js real fallback drop-off sites per neighborhood (call to confirm hours!)
 src/seed.js          zones (zips, pickup day/window/instructions), example nonprofits and needs
 src/sms.js           outbound texts (Twilio or simulated), MMS download, signature check
 src/views.js         server-rendered HTML

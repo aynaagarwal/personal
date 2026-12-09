@@ -7,9 +7,10 @@
 //        └──────────────── any new photo/text starts another item ◀─────── done ◀──────────┘
 import { Store, normalizeZip, zoneForZip } from "./store.js";
 import { classify } from "./classify.js";
-import { matchItem, inquiryEmail } from "./match.js";
+import { matchItem, inquiryEmail, fallbackFor } from "./match.js";
 import { nextWeekday } from "./seed.js";
 import { CATEGORIES } from "./categories.js";
+import { CITYWIDE_HELP } from "./dropoff_sites.js";
 
 export const BRAND = process.env.BRAND_NAME || "Giving Loop";
 const MAX_ITEMS = 3;
@@ -89,7 +90,7 @@ async function route(store, convo, donor, body, cmd, images) {
     if (/^(other|no|nope|they said no)\b/i.test(body)) return rerouteInquiries(store, convo, donor, inquiries);
   }
 
-  const hasItemContent = images.length > 0 || (body && !normalizeZip(body) && !/^(hi|hello|hey|yes|no|ok|thanks?|thank you)\W*$/i.test(body));
+  const hasItemContent = images.length > 0 || (body && !normalizeZip(body) && !/^(hi|hello|hey|yes|no|ok|thanks?|thank you|\d{1,2})\W*$/i.test(body));
 
   switch (convo.state) {
     case "start":
@@ -259,7 +260,7 @@ export function publicUrl() {
 
 /** The "ask them first" block: contact info + link to a pre-written email draft. */
 function inquiryText(item, nonprofit, store) {
-  const general = store.find("nonprofits", (n) => n.accepts_general);
+  const general = fallbackFor(store, { ...item, condition: item.condition === "worn" ? "good" : item.condition }, item.zone_id);
   const contact = [nonprofit.phone && `📞 ${nonprofit.phone}`, nonprofit.email && `✉️ ${nonprofit.email}`].filter(Boolean).join("\n");
   return [
     "",
@@ -284,11 +285,11 @@ export function confirmInquiries(store, convo, donor, items) {
 
 /** Nonprofit said no (or donor doesn't want to wait): send to the general reuse partner. */
 export function rerouteInquiries(store, convo, donor, items) {
-  const general = store.find("nonprofits", (n) => n.accepts_general);
+  const general = fallbackFor(store, items[0], items[0].zone_id);
   if (!general) {
     for (const it of items) store.update("items", it.id, { status: "info_only", match_type: "recycle" });
     setState(store, convo, "awaiting_item", { draft: null });
-    return "Thanks for checking! None of our partners can take it right now — try your local Buy Nothing group. Send a photo anytime you have something else to give.";
+    return `Thanks for checking! None of our neighborhood drop-off sites take this one. ${CITYWIDE_HELP.text}, or try your local Buy Nothing group. Send a photo anytime you have something else to give.`;
   }
   for (const it of items) store.update("items", it.id, { status: "matched", match_type: "general", need_id: null, nonprofit_id: general.id });
   const ids = items.map((i) => i.id);
@@ -333,7 +334,7 @@ function scheduleDropoff(store, convo, donor) {
   setState(store, convo, "dropoff_pledged", { draft: null });
   const where = Object.entries(byNp).map(([npId, names]) => {
     const np = store.get("nonprofits", npId);
-    return `📍 ${np.name}\n${np.address}\nHours: ${np.dropoff_hours}\n(${names.join(", ")})`;
+    return [`📍 ${np.name}`, np.address, `Hours: ${np.dropoff_hours}`, np.phone && `📞 ${np.phone}`, np.how, `(${names.join(", ")})`].filter(Boolean).join("\n");
   });
   return `Here's where to bring it:\n${where.join("\n\n")}\n\nReply DONE once you've dropped it off. Thank you!`;
 }

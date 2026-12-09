@@ -95,9 +95,10 @@ test("same-zone needs win over other zones", () => {
   assert.equal(m.nonprofit.zone_id, "zone_uws");
 });
 
-test("unmatched usable item falls back to general reuse partner", () => {
-  const m = matchItem(store, { category: "electronics", condition: "good", quantity: 1 }, "zone_bk");
+test("unmatched usable item falls back to a site in the donor's neighborhood", () => {
+  const m = matchItem(store, { name: "laptop", category: "electronics", condition: "good", quantity: 1 }, "zone_bk");
   assert.equal(m.type, "general");
+  assert.equal(m.nonprofit.id, "site_big_reuse_gowanus");
 });
 
 test("declining releases the pledge", async () => {
@@ -143,13 +144,35 @@ test("close match (pillow vs sheets/towels/blankets) asks the nonprofit first", 
   assert.equal(store.get("items", item.id).status, "dropoff_pledged");
 });
 
-test("OTHER reroutes a close match to the general reuse partner", async () => {
+test("OTHER reroutes a close match to the neighborhood fallback site", async () => {
   const p = "+19175550009";
+  await say(p, "11215");
+  let r = await say(p, "kitchen scale, like new");
+  assert.match(r, /Not on anyone's list/);
+  r = await say(p, "other");
+  assert.match(r, /Housing Works Thrift Shop – Park Slope/);
+  assert.equal(store.find("items", (i) => i.name === "kitchen").match_type, "general");
+});
+
+test("OTHER with nothing local that fits points to donateNYC", async () => {
+  const p = "+19175550011";
   await say(p, "11215");
   await say(p, "pillow, like new");
   const r = await say(p, "other");
-  assert.match(r, /Citywide Thrift/);
-  assert.equal(store.find("items", (i) => i.donor_id && i.name === "pillow").match_type, "general");
+  assert.match(r, /donateNYC/);
+});
+
+test("fallbacks are chosen per neighborhood and item type", async () => {
+  const { fallbackFor } = await import("../src/match.js");
+  const f = (category, zone, condition = "good") => fallbackFor(store, { category, condition }, zone)?.id;
+  assert.equal(f("books", "zone_soho"), "site_hw_bookstore");
+  assert.equal(f("clothing_adult", "zone_soho"), "site_hw_soho");
+  assert.equal(f("furniture_large", "zone_soho"), undefined, "SoHo Housing Works takes no furniture");
+  assert.equal(f("electronics", "zone_bk"), "site_big_reuse_gowanus");
+  assert.equal(f("baby_gear", "zone_bk"), "site_little_essentials");
+  assert.equal(f("housewares", "zone_uws"), "site_hw_columbus_74");
+  assert.equal(f("clothing_adult", "zone_uws", "worn"), "site_wearable_columbus");
+  assert.equal(f("clothing_adult", "zone_bk", "worn"), "site_wearable_gap");
 });
 
 test("exact match still goes straight through", () => {
@@ -176,4 +199,10 @@ test("inquiry email draft mentions the item and the need", async () => {
   assert.match(e.subject, /2 pillow/);
   assert.match(e.body, /sheets, towels, blankets/);
   assert.match(e.mailto, /^mailto:donations@example\.org\?subject=/);
+});
+
+test("a sure local drop-off beats asking a nonprofit in another neighborhood", () => {
+  const m = matchItem(store, { name: "novels", category: "books", condition: "good", quantity: 5 }, "zone_soho");
+  assert.equal(m.type, "general");
+  assert.equal(m.nonprofit.id, "site_hw_bookstore");
 });

@@ -1,6 +1,7 @@
 // Need-led matching: an item goes to an open nonprofit need first, a general
 // reuse partner second, and a "here's how to recycle it" answer last.
 import { CONDITIONS, RESTRICTED } from "./categories.js";
+import { CITYWIDE_HELP } from "./dropoff_sites.js";
 
 const CONDITION_RANK = Object.fromEntries(CONDITIONS.map((c, i) => [c, CONDITIONS.length - i])); // new=4 ... worn=1
 
@@ -79,6 +80,12 @@ export function matchItem(store, item, zoneId, today = new Date().toISOString().
   if (candidates.length) {
     const { need, nonprofit, exact } = candidates[0];
     if (exact) return { type: "need", need, nonprofit, message: `${nonprofit.name} needs this: "${need.title}"` };
+    // A close match in another neighborhood isn't worth the back-and-forth
+    // when a local drop-off site definitely takes the item.
+    const local = nonprofit?.zone_id !== zoneId ? fallbackFor(store, item, zoneId) : null;
+    if (local && local.zone_id === zoneId && !local.accepts_worn) {
+      return { type: "general", nonprofit: local, message: `No neighborhood drive needs this right now, but ${local.name} takes it.` };
+    }
     return {
       type: "ask",
       need,
@@ -87,19 +94,39 @@ export function matchItem(store, item, zoneId, today = new Date().toISOString().
     };
   }
 
-  if (item.condition !== "worn") {
-    const general = store.find("nonprofits", (n) => n.accepts_general);
-    if (general) {
-      return { type: "general", nonprofit: general, message: `No neighborhood drive needs this right now, but ${general.name} can put it to use.` };
-    }
+  const site = fallbackFor(store, item, zoneId);
+  if (site && !site.accepts_worn) {
+    return { type: "general", nonprofit: site, message: `No neighborhood drive needs this right now, but ${site.name} takes it.` };
   }
-
+  if (site?.accepts_worn) {
+    return {
+      type: "recycle",
+      nonprofit: site,
+      message: `This one's a bit too worn for our partners, but textiles shouldn't go in the trash. ${site.name} takes them in any condition: ${site.dropoff_hours}.`,
+    };
+  }
   return {
     type: "recycle",
-    message: item.category.startsWith("clothing") || item.category === "coats_winter" || item.category === "linens_bedding" || item.category === "shoes"
-      ? "This one's a bit too worn for our partners, but textiles shouldn't go in the trash — drop it at a textile recycling bin (many NYC greenmarkets have one)."
-      : "None of our partners can use this right now. Try your local Buy Nothing group, or check DSNY's donation and recycling guide before tossing it.",
+    message: `None of our partners in your neighborhood take this right now. ${CITYWIDE_HELP.text}, or try your local Buy Nothing group.`,
   };
+}
+
+/**
+ * The neighborhood fallback for an item no nonprofit asked for: a site in the
+ * donor's zone that takes this category (lowest priority number first), then a
+ * citywide one. Textile recyclers (accepts_worn) are used only for worn items,
+ * so anything still usable goes to reuse first.
+ */
+export function fallbackFor(store, item, zoneId) {
+  const worn = item.condition === "worn";
+  const fits = (n) =>
+    (n.fallback || n.accepts_general) &&
+    (!n.fallback_categories || n.fallback_categories.includes(item.category)) &&
+    (worn ? n.accepts_worn : !n.accepts_worn);
+  const byPriority = (a, b) => (a.priority ?? 5) - (b.priority ?? 5);
+  const local = store.filter("nonprofits", (n) => fits(n) && n.zone_id === zoneId).sort(byPriority);
+  if (local.length) return local[0];
+  return store.filter("nonprofits", (n) => fits(n) && !n.zone_id).sort(byPriority)[0] || null;
 }
 
 /** Progress for a drive (needs grouped by drive name). */

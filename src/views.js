@@ -232,6 +232,18 @@ export function adminPage({ store, drives, aiOn, twilioOn }) {
       <button class="btn">Add need</button>
     </form></details>
 
+    <h2>Fallback drop-off sites by neighborhood</h2>
+    <p class="small muted">Where items go when no partner asked for them. Lowest number is tried first; textile recyclers only get worn items. ⚠️ = sources disagree, so call to confirm.</p>
+    ${zones.map((z) => {
+      const sites = store.filter("nonprofits", (n) => n.fallback && n.zone_id === z.id).sort((a, b) => (a.priority ?? 5) - (b.priority ?? 5));
+      return `<h3>${esc(z.name)}</h3><table><thead><tr><th>#</th><th>Site</th><th>Takes</th><th>Hours &amp; how</th><th>Contact</th></tr></thead><tbody>
+      ${sites.map((n) => `<tr><td>${n.priority ?? ""}</td><td><a href="${esc(n.website || "#")}" target="_blank" rel="noopener">${esc(n.name)}</a><br><span class="small muted">${esc(n.address)}</span>${n.verify ? `<br><span class="small warn">⚠️ ${esc(n.verify)}</span>` : ""}</td>
+        <td class="small">${esc(n.takes || "")}${n.not_accepted ? `<br><span class="muted">Not: ${esc(n.not_accepted)}</span>` : ""}<br>${(n.fallback_categories || []).map((c) => `<span class="tag">${esc(CATEGORIES[c] || c)}</span>`).join(" ")}${n.accepts_worn ? ' <span class="tag">any condition</span>' : ""}</td>
+        <td class="small">${esc(n.dropoff_hours)}${n.how ? `<br>${esc(n.how)}` : ""}</td>
+        <td class="small">${n.phone ? esc(n.phone) : '<span class="warn">no phone found</span>'}${n.email ? `<br>${esc(n.email)}` : ""}</td></tr>`).join("")}
+      </tbody></table>`;
+    }).join("")}
+
     <h2>Volunteers</h2>
     <table><thead><tr><th>Name</th><th>Phone</th><th>Carries by</th><th>Runs</th></tr></thead><tbody>
     ${store.all("volunteers").map((v) => `<tr><td>${esc(v.name)}</td><td class="small">${esc(v.phone)}</td><td class="small">${esc(v.vehicle)}</td><td class="small">${runs.filter((r) => r.volunteer_ids.includes(v.id)).map((r) => `${esc(zoneName(r.zone_id))} ${fmtDate(r.date)}`).join(", ")}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">No volunteers yet.</td></tr>'}

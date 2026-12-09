@@ -111,7 +111,7 @@ const KEYWORDS = [
   ["clothing_kids", /\b(kids?|child(ren)?|toddler|boys?|girls?|baby)\b.*\b(cloth|shirt|pants|dress|onesie|outfit)/i],
   ["shoes", /\b(shoes?|boots|sneakers|heels)\b/i],
   ["toys_games", /\b(toys?|lego|games?|puzzles?|doll|stuffed)\b/i],
-  ["books", /\bbooks?\b/i],
+  ["books", /\b(books?|novels?|paperbacks?|hardcovers?|cookbooks?)\b/i],
   ["school_supplies", /\b(backpack|school supplies|notebooks|crayons)\b/i],
   ["housewares", /\b(pots?|pans?|dish(es)?|plates?|mugs?|kitchen|utensils|silverware|glasses)\b/i],
   ["linens_bedding", /\b(sheets?|towels?|blankets?|comforter|duvet|pillows?|bedding|linens)\b/i],

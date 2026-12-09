@@ -25,6 +25,8 @@ This playbook covers the people side of the pilot. The app supports each step, a
 
 ## Before launch: checklist for each zone
 
+**All zones:** call every fallback drop-off site in `src/dropoff_sites.js` (and in the dashboard's "Fallback drop-off sites" table) to confirm hours, phone and what they take. Clear every ⚠️ note. Then re-check every 1–2 months, because hours and accepted items change often.
+
 **Park Slope + Prospect Heights (launch first, in January)**
 - [ ] 2 nonprofit partners with written needs lists (for example, a family shelter and a resettlement office)
 - [ ] Post in Park Slope Parents and 2+ school PTA newsletters

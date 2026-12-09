@@ -2,6 +2,7 @@
 // The organizations below are placeholders — replace them with your real
 // partners (and their real needs lists) before going live.
 import { Store } from "./store.js";
+import { DROPOFF_SITES } from "./dropoff_sites.js";
 
 export function nextWeekday(dow, from = new Date()) {
   // dow: 0=Sun ... 6=Sat. Returns YYYY-MM-DD of the next such day (not today).
@@ -66,7 +67,6 @@ export function seed(store) {
       dropoff_hours: "Mon–Fri 10am–4pm",
       email: "intake@example.org",
       phone: "(718) 555-0101",
-      accepts_general: false,
     },
     {
       id: "np_refugee",
@@ -76,7 +76,6 @@ export function seed(store) {
       dropoff_hours: "Tue & Thu 11am–5pm",
       email: "donations@example.org",
       phone: "(718) 555-0142",
-      accepts_general: false,
     },
     {
       id: "np_uws_pantry",
@@ -86,7 +85,6 @@ export function seed(store) {
       dropoff_hours: "Sat 9am–1pm, Wed 3–7pm",
       email: "closet@example.org",
       phone: "(212) 555-0177",
-      accepts_general: false,
     },
     {
       id: "np_workforce",
@@ -96,7 +94,6 @@ export function seed(store) {
       dropoff_hours: "Mon–Fri 9am–5pm",
       email: "suits@example.org",
       phone: "(212) 555-0123",
-      accepts_general: false,
     },
     {
       id: "np_furniture",
@@ -106,20 +103,12 @@ export function seed(store) {
       dropoff_hours: "By appointment",
       email: "furniture@example.org",
       phone: "(212) 555-0168",
-      accepts_general: false,
-    },
-    {
-      id: "np_general_reuse",
-      name: "Example: Citywide Thrift & Reuse (general fallback)",
-      zone_id: null,
-      address: "Multiple drop-off locations",
-      dropoff_hours: "Daily 10am–6pm",
-      email: "info@example.org",
-      phone: "(212) 555-0190",
-      accepts_general: true, // takes most clean, usable goods when no specific need matches
     },
   ];
   nps.forEach((n) => store.insert("nonprofits", n));
+
+  // --- Neighborhood fallback drop-off sites (real, public) -----------------
+  DROPOFF_SITES.forEach((site) => store.insert("nonprofits", { ...site, fallback: true }));
 
   // --- Example needs (what makes this "need-led") ------------------------
   const needs = [
