@@ -30,6 +30,10 @@ test("happy path: zip → item → condition → pickup → address → delivere
 
   r = await say(p, "good, sizes 6 and 8");
   assert.match(r, /Brooklyn Family Shelter|Resettlement/);
+  assert.match(r, /first name/, "asks a first name once there's something to give");
+
+  r = await say(p, "it's ana");
+  assert.match(r, /^Thanks, Ana!/);
   assert.match(r, /1 = Volunteer stoop pickup/);
 
   r = await say(p, "1");
@@ -47,6 +51,7 @@ test("happy path: zip → item → condition → pickup → address → delivere
 
   const note = markDelivered(store, items[0].id);
   assert.match(note.text, /arrived/);
+  assert.match(note.text, /Thank you, Ana!/);
   assert.equal(store.get("needs", need.id).qty_received, 2);
   assert.equal(store.get("needs", need.id).qty_pledged, 0);
 });
@@ -139,8 +144,8 @@ test("close match (pillow vs sheets/towels/blankets) asks the nonprofit first", 
 
   r = await say(p, "yes");
   assert.match(r, /will take your pillow/);
-  assert.match(r, /1 = Volunteer/);
-  r = await say(p, "2");
+  assert.match(r, /first name/);
+  r = await say(p, "2"); // straight to drop-off: the name is optional
   assert.match(r, /Example St/);
   assert.equal(store.get("items", item.id).status, "dropoff_pledged");
 });

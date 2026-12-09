@@ -28,6 +28,9 @@ Donor: 11215
 Bot:   Thanks! Looks like: 3 kids winter coats. What sizes are they?
 Donor: 5 and 7, like new
 Bot:   • 3 × kids winter coats: ✅ Brooklyn Family Shelter needs this: "Winter coats, kids sizes 4–14"
+       What's your first name? We'll share it with your driver and the nonprofit so they know who to thank.
+Donor: Ana
+Bot:   Thanks, Ana!
        How should it get there?
        1 = Volunteer stoop pickup Sat 9am–12pm
        2 = I'll drop it off myself
@@ -50,7 +53,8 @@ Bot:   Your kids winter coats just arrived at Brooklyn Family Shelter. 💛 The 
 
 How the flow is designed:
 - **A photo and a zip code are enough to start.** Anything sent before the zip is remembered, so donors never have to resend it.
-- **The bot asks at most one follow-up question**, and only when the answer changes where the item can go (condition, kids' size, whether it works).
+- **A first name, once, and only after a match.** When a donor first has something a partner can take, we ask their first name (for the driver's stop list and thank-you texts). It's optional: SKIP, "rather not", or answering 1/2 moves on, and we never ask again. The web form has an optional first-name field.
+- **The bot asks at most one follow-up question about the item**, and only when the answer changes where the item can go (condition, kids' size, whether it works).
 - **Exact matches go straight through; close matches are checked first.** If an item is in the right category but isn't on the nonprofit's list (a pillow, when they asked for sheets, towels and blankets), the donor gets the nonprofit's phone, email and a link to a pre-written email (`/ask/:id`). The donor replies YES once the nonprofit agrees, or OTHER to send the item to the general reuse partner. A coordinator can do the same from the dashboard with "They said yes" / "They said no". Each need has an `accepts` list of item words that defines an exact match.
 - **Items are matched to needs first.** Open needs in the same zone come first, then drives, then urgent and least-filled needs. When no nonprofit asked for an item, it goes to a **fallback drop-off site in the donor's own neighborhood** that takes that kind of item (`src/dropoff_sites.js`, drawn from the "NYC Donation Collection List" doc: Housing Works, Big Reuse, Little Essentials, Brooklyn Book Bodega, CHiPS, St. Mary's, Sean Casey, Cathedral Community Cares, ACC Manhattan, the Bowery Mission, Career Gear, Animal Haven, the Family Justice Centers, plus citywide New York Cares Coat Drive and Materials for the Arts). Sites can prefer, require or exclude item words (kids' books, office tech only, no pillows). Worn textiles go to the neighborhood's Greenmarket textile collection. If nothing real fits, the donor is told we couldn't find a place and is encouraged to try a local Buy Nothing group or ask neighbors before disposing of it.
 - **Items partners won't take get a useful answer**: car seats, cribs, mattresses, large appliances and hazardous waste each get a specific reason and a better place to take them.
@@ -94,7 +98,7 @@ Hub zones go `picked_up → at_hub → out_for_delivery → delivered`. Same-day
 
 ### Driver link
 
-Each run has a random token. Copy the link from the route sheet and text it to the drivers. It shows only that run: stops in route order with name ("Neighbor" for now; donors don't give one), address, apt, items, size and a hand-off flag, plus a Google Maps route that ends at the hub (or at the nonprofits in same-day zones). It shows no phone numbers, and it stops working after 11:59pm New York time on the run date.
+Each run has a random token. Copy the link from the route sheet and text it to the drivers. It shows only that run: stops in route order with first name ("Neighbor" if the donor skipped it), address, apt, items, size and a hand-off flag, plus a Google Maps route that ends at the hub (or at the nonprofits in same-day zones). It shows no phone numbers, and it stops working after 11:59pm New York time on the run date.
 
 ## Run it
 
@@ -203,5 +207,4 @@ docs/WORKFLOW.md     how to run the pilot week to week
 - Route stops are sorted by zip and then address, not optimized. The Google Maps link handles turn-by-turn directions.
 - Photos are classified but not stored, so volunteers see descriptions, not images.
 - Night-before reminders, driver confirmations and zone announcements are sent with buttons on the dashboard, not on a schedule. (The drop-off sweep does run hourly.)
-- Donors don't give a name, so the driver page shows "Neighbor" for every stop.
 - The hub name, address and access notes are placeholders until you choose a hub.

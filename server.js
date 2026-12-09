@@ -6,6 +6,7 @@ import { Store, normalizeZip, zoneForZip } from "./src/store.js";
 import { seed, EXAMPLE_NONPROFITS, ZONE_SETTINGS } from "./src/seed.js";
 import { ZONE_DEFAULTS, newRun, unitsFor } from "./src/runs.js";
 import { now } from "./src/time.js";
+import { parseName } from "./src/names.js";
 import { DROPOFF_SITES } from "./src/dropoff_sites.js";
 import { handleInbound, markDelivered, markDeclined, nextRun, adminResolveInquiry, tooBigForPickup, pickupReminders, markNotFound, markCantTake, CANT_TAKE_REASONS, publicUrl } from "./src/flow.js";
 import { classify, aiEnabled, guessSize } from "./src/classify.js";
@@ -61,7 +62,8 @@ export function createApp(store = new Store()) {
     const zone = zoneForZip(store, zip);
     if (!zip || !phone) return res.status(400).send(views.giveForm({ zones: store.all("zones"), error: "Please enter a 5-digit zip code and a mobile number." }));
     let donor = store.find("donors", (d) => d.phone === phone) || store.insert("donors", { phone, opted_out: false, donations: 0 }, "dnr");
-    store.update("donors", donor.id, { zip, zone_id: zone?.id || null, address: address || donor.address || null, waitlist: !zone });
+    const firstName = parseName(req.body.first_name);
+    store.update("donors", donor.id, { zip, zone_id: zone?.id || null, address: address || donor.address || null, waitlist: !zone, ...(firstName ? { name: firstName } : {}) });
     if (!zone) return res.send(views.layout("Thanks", `<h1>Thanks!</h1><p>We're not in ${views.esc(zip)} yet — we'll text you when we launch nearby.</p>`));
     if (delivery === "pickup" && !(address || donor.address)) {
       return res.status(400).send(views.giveForm({ zones: store.all("zones"), error: "Add your street address so a volunteer can pick it up (or choose drop-off)." }));

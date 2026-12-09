@@ -47,16 +47,16 @@ test("one messy text: zip + item → both tools run, Claude's wording is sent", 
     (req) => {
       const [zip, items] = lastToolResults(req);
       assert.match(zip.reply, /Park Slope/);
-      assert.equal(items.state, "awaiting_delivery");
-      return says("Thanks, neighbor! The Family Shelter needs those coats. Reply 1 for a volunteer pickup Sat 9am–12pm, or 2 to drop them off.")();
+      assert.equal(items.state, "awaiting_name");
+      return says("Thanks, neighbor! The Family Shelter needs those coats. What's your first name?")();
     },
   ]);
   const reply = await say("sim:1", "hey!! 11215 here, got 2 winter coats my kid outgrew, good condition", claude);
-  assert.match(reply, /Reply 1/);
+  assert.match(reply, /first name/);
   const items = store.filter("items", () => true);
   assert.equal(items.length, 1);
   assert.equal(items[0].category, "coats_winter");
-  assert.equal(store.find("conversations", (c) => c.phone === "sim:1").state, "awaiting_delivery");
+  assert.equal(store.find("conversations", (c) => c.phone === "sim:1").state, "awaiting_name");
   // the system prompt carries the donor's situation; tools are strict
   assert.ok(claude.requests[0].tools.every((t) => t.strict));
   assert.match(claude.requests[0].system[1].text, /don't have their zip/);
@@ -210,4 +210,24 @@ test("SKIP and HANDOFF texts skip Claude, like STOP and HELP", async () => {
   assert.match(await say("sim:g6", "SKIP", claude), /moved to the Sat, Dec 19 pickup/);
   assert.match(await say("sim:g6", "HANDOFF", claude), /hand it over in person/);
   assert.equal(claude.requests.length, 0);
+});
+
+test("save_name only works once we've asked, and an empty name skips it", async () => {
+  await say("sim:g7", "11215", null);
+  let claude = fakeClaude([calls(["save_name", { name: "Ana" }]), says("What would you like to give?")]);
+  await say("sim:g7", "I'm Ana", claude);
+  assert.match(toolError(claude), /only ask for a first name/);
+
+  await say("sim:g7", "2 kids winter coats, good", null);
+  assert.equal(stateOf("sim:g7"), "awaiting_name");
+  claude = fakeClaude([calls(["save_name", { name: "" }]), (req) => says(JSON.parse(req.messages.at(-1).content[0].content).reply)()]);
+  assert.match(await say("sim:g7", "eh, I'd rather not say", claude), /How should it get there/);
+  assert.equal(store.find("donors", (d) => d.phone === "sim:g7").name_skipped, true);
+});
+
+test("choose_delivery works while we wait on a name (the name is optional)", async () => {
+  await say("sim:g8", "11215", null);
+  await say("sim:g8", "2 kids winter coats, good", null);
+  const claude = fakeClaude([calls(["choose_delivery", { method: "dropoff" }]), (req) => says(JSON.parse(req.messages.at(-1).content[0].content).reply)()]);
+  assert.match(await say("sim:g8", "I'll just drop them off", claude), /Here's where to bring it/);
 });

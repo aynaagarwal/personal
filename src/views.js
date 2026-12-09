@@ -72,6 +72,7 @@ export function giveForm({ zones, error }) {
       <label>Condition
         <select name="condition"><option value="">—</option>${CONDITIONS.map((c) => `<option value="${c}">${c.replace("_", " ")}</option>`).join("")}</select></label>
       <label>Zip code <input name="zip" inputmode="numeric" pattern="\\d{5}" required placeholder="11215"></label>
+      <label>First name <span class="muted">(optional, so your driver and the nonprofit know who to thank)</span><input name="first_name" autocomplete="given-name"></label>
       <label>Mobile number <span class="muted">(for pickup reminders and to tell you where it went)</span><input name="phone" type="tel" required placeholder="(917) 555-0123"></label>
       <fieldset><legend>How should it get there?</legend>
         <label class="inline"><input type="radio" name="delivery" value="pickup" checked> Volunteer pickup on our next neighborhood pickup day</label>

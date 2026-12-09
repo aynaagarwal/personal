@@ -141,6 +141,9 @@ const KEYWORDS = [
   ["clothing_adult", /\b(cloth(es|ing)|shirts?|pants|jeans|sweaters?|dress(es)?)\b/i],
 ];
 
+/** Does this text name a kind of item we know? (Used to tell "kids coats" from a first name.) */
+export const mentionsItem = (text) => KEYWORDS.some(([, re]) => re.test(String(text || "")));
+
 export function keywordClassify(text) {
   const t = String(text || "");
   const items = [];

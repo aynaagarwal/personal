@@ -10,6 +10,7 @@
 //    results; if Claude's reply drops one of them, the scripted text is sent instead.
 //  - Any API error falls back to the scripted engine, so donors always get an answer.
 import Anthropic from "@anthropic-ai/sdk";
+import { parseName } from "./names.js";
 
 const MODEL = process.env.CLAUDE_CHAT_MODEL || process.env.CLAUDE_MODEL || "claude-opus-5-5";
 const MAX_STEPS = 6;
@@ -21,6 +22,7 @@ const STATE_WORDS = {
   awaiting_item: "Ready for them to describe or photograph something to give.",
   done: "Their last donation is scheduled. Ready for a new item.",
   awaiting_followup: "We asked one follow-up question about the item(s) (condition/size); waiting for the answer.",
+  awaiting_name: "Items are matched; we asked for their first name (optional). Next we'll ask pickup (1) or drop-off (2).",
   awaiting_delivery: "Items are matched; waiting for them to choose volunteer pickup (1) or drop-off (2).",
   awaiting_address: "They chose pickup; waiting for their street address.",
   awaiting_missed_pickup: "Their driver came by and didn't find the items; waiting for them to choose next week's pickup (1) or drop-off (2).",
@@ -36,6 +38,7 @@ How to work:
 - Something to give (words or a photo) → describe_items with the donor's own words (what, how many, condition, sizes). Photos in their latest message are passed along automatically. Call it even before you have a zip; the result will ask for one.
 - A zip code → set_zip. If one message has a zip and an item, call set_zip first, then describe_items.
 - Answering our condition/size question → answer_followup.
+- Their first name, after we asked for it → save_name. If they'd rather not say, call save_name with an empty name; never press for it.
 - Pickup or drop-off → choose_delivery. Street address → save_address.
 - Picking one of the pickup dates we offered ("the 19th works", "next week") → choose_pickup_date with its option number. Donors never choose a time of day: each neighborhood has one pickup window.
 - The nonprofit we asked said yes or no, or the donor would rather not wait → nonprofit_replied.
@@ -64,6 +67,7 @@ const TOOLS = [
   { name: "set_zip", description: "Save the donor's 5-digit zip code. Tells us their neighborhood, or puts them on the waitlist if it's outside the pilot.", input_schema: obj({ zip: { type: "string", description: "5-digit zip" } }) },
   { name: "describe_items", description: "Match item(s) the donor wants to give to a nonprofit or drop-off site. Creates the items. Photos from the latest message are included automatically.", input_schema: obj({ description: { type: "string", description: "The donor's own words about the item(s): what, how many, condition, sizes. Use \"(photo)\" if they only sent a photo." } }) },
   { name: "answer_followup", description: "Give the donor's answer to our follow-up question about the item(s) (condition, size).", input_schema: obj({ answer: { type: "string" } }) },
+  { name: "save_name", description: "Save the donor's first name after we asked for it (empty string if they'd rather not say).", input_schema: obj({ name: { type: "string" } }) },
   { name: "choose_delivery", description: "Donor chose how matched items get there: volunteer pickup or drop off themselves.", input_schema: obj({ method: { type: "string", enum: ["pickup", "dropoff"] } }) },
   { name: "choose_pickup_date", description: "Donor picked one of the pickup dates we offered: option 1 (the earlier date) or 2 (the later one).", input_schema: obj({ option: { type: "integer", enum: [1, 2] } }) },
   { name: "skip_pickup", description: "Move the donor's scheduled pickup to the next pickup that still has room (their items won't be ready, or they'll be away).", input_schema: obj() },
@@ -175,8 +179,16 @@ async function runTool(name, input, { store, phone, images, step, engine }) {
     case "answer_followup":
       if (s() !== "awaiting_followup") return { error: "We aren't waiting on a follow-up answer." };
       return done(String(input.answer || "good"));
+    case "save_name": {
+      if (s() !== "awaiting_name") return { error: "We only ask for a first name after they have an item we can take." };
+      const name = String(input.name || "").trim();
+      if (!name) return done("SKIP");
+      if (!parseName(name)) return { error: "That doesn't look like a first name. Ask for just their first name, or save an empty name to skip." };
+      return done(name);
+    }
     case "choose_delivery":
-      if (s() !== "awaiting_delivery") return { error: "No matched items are waiting for a pickup/drop-off choice." };
+      // Answering pickup/drop-off while we wait on a name is fine: the name is optional.
+      if (!["awaiting_delivery", "awaiting_name"].includes(s())) return { error: "No matched items are waiting for a pickup/drop-off choice." };
       return done(input.method === "pickup" ? "1" : "2");
     case "choose_pickup_date":
       if (s() !== "awaiting_pickup_date") return { error: "We haven't offered pickup dates yet. They need to choose pickup first." };

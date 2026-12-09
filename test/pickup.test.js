@@ -136,7 +136,8 @@ test("the stop cap still applies", async () => {
 
 test("a large item in a zone without large pickups is offered drop-off only", async () => {
   await say("sim:big", "11215");
-  let r = await say("sim:big", "dresser, good condition");
+  await say("sim:big", "dresser, good condition");
+  let r = await say("sim:big", "Sam");
   assert.match(r, /too big for our volunteer cars/);
   assert.doesNotMatch(r, /1 = Volunteer/);
   r = await say("sim:big", "1");
@@ -149,7 +150,8 @@ test("a large item in a zone without large pickups is offered drop-off only", as
   // A zone that allows large pickups offers pickup as usual.
   store.update("zones", "zone_bk", { pickup_allows_large: true });
   await say("sim:big2", "11215");
-  r = await say("sim:big2", "dresser, good condition");
+  await say("sim:big2", "dresser, good condition");
+  r = await say("sim:big2", "Sam");
   assert.match(r, /1 = Volunteer stoop pickup/);
 });
 
@@ -158,7 +160,9 @@ test("size is folded into the one follow-up question, never asked separately", a
   let r = await say("sim:carrier", "baby carrier");
   assert.match(r, /condition.*bag or box/is);
   r = await say("sim:carrier", "good, fits in a bag");
-  assert.match(r, /How should it get there/);
+  assert.match(r, /first name/);
+  r = await say("sim:carrier", "rather not");
+  assert.match(r, /No problem!\n\nHow should it get there/);
   assert.equal(itemsOf("sim:carrier")[0].size, "bag");
 });
 
@@ -580,4 +584,88 @@ test("the admin page runs the sweep and shows drop-offs expected this week", asy
   } finally {
     app.close();
   }
+});
+
+// --- First name ----------------------------------------------------------------
+
+test("the first name is asked once, only after there's something we can take", async () => {
+  await say("sim:n1", "11215");
+  let r = await say("sim:n1", "a mattress");
+  assert.doesNotMatch(r, /first name/, "nothing we can take yet: don't ask");
+  r = await say("sim:n1", "2 kids winter coats, good");
+  assert.match(r, /What's your first name\?/);
+  assert.equal(stateOf("sim:n1"), "awaiting_name");
+  r = await say("sim:n1", "My name is maria");
+  assert.match(r, /^Thanks, Maria!\n\nHow should it get there/);
+  assert.equal(store.find("donors", (d) => d.phone === "sim:n1").name, "Maria");
+
+  await say("sim:n1", "2");
+  r = await say("sim:n1", "box of kids books like new");
+  assert.doesNotMatch(r, /first name/, "never asked twice");
+  assert.match(r, /How should it get there/);
+});
+
+test("answering 1 or 2 instead of a name skips it, and isn't asked again", async () => {
+  await say("sim:n2", "11215");
+  await say("sim:n2", "2 kids winter coats, good");
+  const r = await say("sim:n2", "1");
+  assert.match(r, /street address/);
+  await say("sim:n2", "412 5th Ave");
+  await say("sim:n2", "1");
+  assert.equal(itemsOf("sim:n2")[0].status, "pickup_scheduled");
+  await say("sim:n2", "NEW");
+  assert.doesNotMatch(await say("sim:n2", "box of kids books like new"), /first name/);
+});
+
+test("SKIP while we ask for a name skips the name, not a pickup", async () => {
+  await say("sim:n3", "11215");
+  await say("sim:n3", "2 kids winter coats, good");
+  const r = await say("sim:n3", "SKIP");
+  assert.match(r, /^No problem!\n\nHow should it get there/);
+  assert.equal(store.find("donors", (d) => d.phone === "sim:n3").name_skipped, true);
+});
+
+test("another item instead of a name keeps both items and asks again after", async () => {
+  await say("sim:n4", "11215");
+  await say("sim:n4", "2 kids winter coats, good");
+  const r = await say("sim:n4", "kids winter boots, good");
+  assert.match(r, /first name/);
+  assert.equal((await say("sim:n4", "zoe")).split("\n")[0], "Thanks, Zoe!");
+  assert.equal(store.find("conversations", (c) => c.phone === "sim:n4").draft.matched_item_ids.length, 2);
+});
+
+test("the driver page shows the donor's first name", async () => {
+  await say("sim:n5", "11215");
+  await say("sim:n5", "2 kids winter coats, good");
+  await say("sim:n5", "Priya");
+  await say("sim:n5", "1");
+  await say("sim:n5", "88 Berkeley Pl");
+  await say("sim:n5", "1");
+  const run = store.get("runs", itemsOf("sim:n5")[0].run_id);
+  const app = serve();
+  try {
+    const html = await (await fetch(`${app.url}/driver/${run.id}/${run.token}`)).text();
+    assert.match(html, /Priya/);
+  } finally {
+    app.close();
+  }
+});
+
+test("the web form takes an optional first name", async () => {
+  const app = serve();
+  try {
+    assert.match(await (await fetch(`${app.url}/give`)).text(), /name="first_name"/);
+    await post(`${app.url}/give`, { first_name: "lee", phone: "917-555-0177", zip: "11215", description: "2 kids winter coats", condition: "good", delivery: "dropoff" });
+  } finally {
+    app.close();
+  }
+  assert.equal(store.find("donors", (d) => d.phone === "+19175550177").name, "Lee");
+});
+
+test("parseName keeps names and rejects items and replies", () => {
+  const { parseName } = flow;
+  assert.equal(parseName("it's ana"), "Ana");
+  assert.equal(parseName("McKenzie"), "McKenzie");
+  assert.equal(parseName("jean-luc"), "Jean-Luc");
+  for (const no of ["kids winter coats", "1", "yes", "pickup", "2 coats", "sure thing"]) assert.equal(parseName(no), null, no);
 });
