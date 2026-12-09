@@ -6,7 +6,8 @@
 //        │                                                        awaiting_address      dropoff_pledged
 //        └──────────────── any new photo/text starts another item ◀─────── done ◀──────────┘
 import { Store, normalizeZip, zoneForZip } from "./store.js";
-import { classify } from "./classify.js";
+import { classify, aiEnabled } from "./classify.js";
+import { converse } from "./converse.js";
 import { matchItem, inquiryEmail, fallbackFor } from "./match.js";
 import { nextWeekday } from "./seed.js";
 import { CATEGORIES } from "./categories.js";
@@ -55,17 +56,85 @@ export function nextRun(store, zone, today = new Date().toISOString().slice(0, 1
  * @param {{phone: string, text?: string, images?: {mediaType: string, data: string}[]}} msg
  * @returns {Promise<string>} the reply to send back
  */
-export async function handleInbound(store, { phone, text = "", images = [] }) {
+export async function handleInbound(store, { phone, text = "", images = [] }, { client, mode = process.env.CONVERSATION_MODE } = {}) {
   const convo = getConversation(store, phone);
-  const donor = getDonor(store, phone);
+  getDonor(store, phone);
   const body = String(text || "").trim();
   const cmd = body.toUpperCase();
   convo.log.push({ dir: "in", text: body, images: images.length, at: new Date().toISOString() });
 
-  const reply = await route(store, convo, donor, body, cmd, images);
+  const step = (t, imgs = []) => {
+    const t2 = String(t || "").trim();
+    return route(store, getConversation(store, phone), getDonor(store, phone), t2, t2.toUpperCase(), imgs);
+  };
+  // Keywords carriers and regulators expect to behave exactly the same every time.
+  const keyword = ["STOP", "UNSUBSCRIBE", "CANCEL", "QUIT", "START", "UNSTOP", "HELP", "?", "NEW", "RESTART"].includes(cmd);
+  const useClaude = mode !== "scripted" && (client || aiEnabled()) && !keyword;
+  const reply = useClaude
+    ? await converse({ store, phone, body, images, step, engine: engineFor(store), brand: BRAND, client })
+    : await step(body, images);
+
   convo.log.push({ dir: "out", text: reply, at: new Date().toISOString() });
   store.save();
   return reply;
+}
+
+const OPEN = ["matched", "inquiry", "pickup_scheduled", "dropoff_pledged", "picked_up"];
+
+/** What the conversational layer may read and do, keyed by phone. */
+function engineFor(store) {
+  const convo = (phone) => getConversation(store, phone);
+  const donor = (phone) => getDonor(store, phone);
+  return {
+    log: (phone) => convo(phone).log,
+    state: (phone) => convo(phone).state,
+    setState: (phone, state) => setState(store, convo(phone), state, { draft: null, pending_text: null, pending_images: [] }),
+    busy: (phone) => ["awaiting_followup", "awaiting_delivery", "awaiting_address"].includes(convo(phone).state),
+    /** A new item arrived while we were waiting on a question: drop the question, keep matched items. */
+    prepareForItem(phone) {
+      const c = convo(phone);
+      if (!["awaiting_followup", "awaiting_address"].includes(c.state)) return;
+      const ids = c.draft?.matched_item_ids || [];
+      setState(store, c, ids.length ? "awaiting_delivery" : "awaiting_item", { draft: ids.length ? { matched_item_ids: ids } : null });
+    },
+    resolveInquiries(phone, yes) {
+      const d = donor(phone);
+      const items = store.filter("items", (i) => i.donor_id === d.id && i.status === "inquiry");
+      if (!items.length) return null;
+      return yes ? confirmInquiries(store, convo(phone), d, items) : rerouteInquiries(store, convo(phone), d, items);
+    },
+    hasPledgedDropoffs: (phone) => store.filter("items", (i) => i.donor_id === donor(phone).id && i.status === "dropoff_pledged").length > 0,
+    details(phone) {
+      const d = donor(phone);
+      const zone = d.zone_id ? store.get("zones", d.zone_id) : null;
+      const open = store.filter("items", (i) => i.donor_id === d.id && OPEN.includes(i.status));
+      return {
+        state: convo(phone).state,
+        zip: d.zip,
+        neighborhood: zone?.name || null,
+        pickup_day: zone ? zone.pickup_window : null,
+        has_address: Boolean(d.address),
+        open_items: open.map((i) => {
+          const np = i.nonprofit_id ? store.get("nonprofits", i.nonprofit_id) : null;
+          const run = i.run_id ? store.get("runs", i.run_id) : null;
+          const need = i.need_id ? store.get("needs", i.need_id) : null;
+          return {
+            name: i.name,
+            quantity: i.quantity,
+            status: i.status,
+            for_need: need?.title || null,
+            pickup: run ? { date: fmtDate(run.date), window: run.window } : null,
+            ask_first_link: i.status === "inquiry" ? `${publicUrl()}/ask/${i.id}` : null,
+            going_to: np && {
+              name: np.name, address: np.address || null, dropoff_hours: np.dropoff_hours || null,
+              phone: np.phone || null, email: np.email || null, website: np.website || null,
+              how: np.how || null, takes: np.takes || null, not_accepted: np.not_accepted || null,
+            },
+          };
+        }),
+      };
+    },
+  };
 }
 
 async function route(store, convo, donor, body, cmd, images) {

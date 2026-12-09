@@ -90,6 +90,21 @@ Without credentials, the app uses a simple keyword matcher on the text and ignor
 
 When the server starts, it prints `Claude photo recognition: on` if it found credentials.
 
+### Conversational replies
+
+With Claude on, donors can text however they like ("11215 here, got 2 coats my kid outgrew, can someone grab them sat?"). Claude reads each message and drives the same scripted engine through tools (`src/converse.js`), so the matching, drop-off sites and schedules stay exactly as curated:
+
+- Facts (addresses, hours, phone numbers, emails, links, dates) come only from the engine. If Claude's wording drops one, the scripted text is sent instead.
+- STOP, START, HELP and NEW always get the scripted response.
+- If a Claude call fails, the scripted engine answers, so donors always get a reply.
+- To turn it off and use only the script, set `CONVERSATION_MODE=scripted`.
+
+To see real Claude replies to a dozen messy donor texts (uses your credits, roughly $0.50–1.50 per run):
+
+```bash
+npm run eval:chat
+```
+
 The app calls `claude-opus-5-5` with structured outputs (`src/classify.js`). If a call fails, it falls back to the keyword matcher, so donors always get an answer.
 
 ### Connect a real phone number (Twilio)
@@ -115,6 +130,7 @@ export ADMIN_PASSWORD=choose-one
 ```
 server.js            routes: public pages, /sms webhook, simulator API, /admin
 src/flow.js          the donor conversation state machine, scheduling, delivered/declined
+src/converse.js      Claude conversation layer: reads messy texts, drives flow.js through tools
 src/classify.js      photo/text → items (Claude structured outputs, keyword fallback)
 src/match.js         need-led matching + drive progress
 src/categories.js    item categories, restricted items and their messages

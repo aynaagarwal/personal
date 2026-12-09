@@ -14,13 +14,14 @@ function getClient() {
 }
 
 /** Send (or just record) an outbound text. Skips donors who opted out. */
-export async function sendSms(store, phone, text, { kind = "notice" } = {}) {
+export async function sendSms(store, phone, text, { kind = "notice", log = true } = {}) {
   const donor = store.find("donors", (d) => d.phone === phone);
-  if (donor?.opted_out) return null;
+  // The confirmation of a STOP still goes out; nothing after it does.
+  if (donor?.opted_out && kind !== "reply") return null;
   const row = store.insert("outbox", { phone, text, kind, status: "queued" }, "msg");
   // Mirror into the conversation so the simulator shows it.
   const convo = store.find("conversations", (c) => c.phone === phone);
-  if (convo) {
+  if (convo && log) {
     convo.log.push({ dir: "out", text, at: new Date().toISOString(), kind });
     store.save();
   }
@@ -67,6 +68,6 @@ export function validTwilioRequest(req) {
 
 export function twiml(text) {
   const resp = new twilio.twiml.MessagingResponse();
-  resp.message(text);
+  if (text) resp.message(text);
   return resp.toString();
 }

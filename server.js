@@ -103,9 +103,16 @@ export function createApp(store = new Store()) {
   // Point your Twilio number's "A message comes in" webhook at POST {PUBLIC_URL}/sms
   app.post("/sms", async (req, res) => {
     if (!validTwilioRequest(req)) return res.status(403).send("invalid signature");
-    const images = await fetchTwilioMedia(req.body).catch(() => []);
-    const reply = await handleInbound(store, { phone: req.body.From, text: req.body.Body || "", images });
-    res.type("text/xml").send(twiml(reply));
+    // Twilio gives up after ~15s, and a photo + Claude conversation can take longer.
+    // Acknowledge right away, then send the reply as its own text.
+    res.type("text/xml").send(twiml(null));
+    try {
+      const images = await fetchTwilioMedia(req.body).catch(() => []);
+      const reply = await handleInbound(store, { phone: req.body.From, text: req.body.Body || "", images });
+      await sendSms(store, req.body.From, reply, { kind: "reply", log: false });
+    } catch (err) {
+      console.error("[sms] failed to handle inbound text:", err.message);
+    }
   });
 
   // ---------------- SMS simulator ----------------
@@ -205,6 +212,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   createApp().listen(port, () => {
     console.log(`Giving Loop running on http://localhost:${port}`);
     console.log(`  Claude photo recognition: ${aiEnabled() ? "on" : "off (keyword fallback)"}`);
+    console.log(`  Conversation: ${aiEnabled() && process.env.CONVERSATION_MODE !== "scripted" ? "Claude (adapts to what donors type)" : "scripted"}`);
     console.log(`  Twilio: ${twilioEnabled() ? "live" : "not configured — texts are simulated"}`);
   });
 }
