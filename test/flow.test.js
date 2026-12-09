@@ -37,6 +37,7 @@ test("happy path: zip → item → condition → pickup → address → delivere
 
   r = await say(p, "123 7th Ave Apt 4B");
   assert.match(r, /pickup/i);
+  r = await say(p, "1"); // choose this week's pickup (added with the choose-a-week step)
 
   const items = store.filter("items", (i) => i.status === "pickup_scheduled");
   assert.equal(items.length, 1);

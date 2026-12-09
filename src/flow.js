@@ -2,23 +2,21 @@
 // real SMS webhook (Twilio), the in-browser SMS simulator and tests.
 //
 //   start ──zip──▶ awaiting_item ──photo/text──▶ (awaiting_followup) ──▶ awaiting_delivery
-//        ▲                                                                   │ 1=pickup   │ 2=drop-off
-//        │                                                        awaiting_address      dropoff_pledged
-//        └──────────────── any new photo/text starts another item ◀─────── done ◀──────────┘
+//        ▲                                                                   │ 1=pickup            │ 2=drop-off
+//        │                                                  (awaiting_address)                 dropoff_pledged
+//        │                                                  (awaiting_pickup_date: 1=this week, 2=next)  │
+//        └──────────────── any new photo/text starts another item ◀─────── done ◀───────────────────┘
 import { Store, normalizeZip, zoneForZip } from "./store.js";
 import { classify, aiEnabled } from "./classify.js";
 import { converse } from "./converse.js";
 import { matchItem, inquiryEmail, fallbackFor } from "./match.js";
-import { nextWeekday } from "./seed.js";
+import { eligibleRuns, unitsFor } from "./runs.js";
+import { fmtDate } from "./time.js";
 import { CATEGORIES } from "./categories.js";
 import { NO_FALLBACK_TEXT } from "./dropoff_sites.js";
 
 export const BRAND = process.env.BRAND_NAME || "Giving Loop";
 const MAX_ITEMS = 3;
-
-function fmtDate(iso) {
-  return new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
-}
 
 function getConversation(store, phone) {
   let convo = store.find("conversations", (c) => c.phone === phone);
@@ -36,18 +34,9 @@ function setState(store, convo, state, extra = {}) {
   store.update("conversations", convo.id, { state, ...extra });
 }
 
-/** Find (or create) the next pickup run for a zone that still has room. */
-export function nextRun(store, zone, today = new Date().toISOString().slice(0, 10)) {
-  const runs = store
-    .filter("runs", (r) => r.zone_id === zone.id && r.status === "scheduled" && r.date >= today)
-    .sort((a, b) => a.date.localeCompare(b.date));
-  for (const r of runs) {
-    const stops = new Set(store.filter("items", (i) => i.run_id === r.id).map((i) => i.donor_id));
-    if (stops.size < r.capacity_stops) return r;
-  }
-  const last = runs.at(-1)?.date;
-  const from = last ? new Date(`${last}T12:00:00`) : new Date();
-  return store.insert("runs", { zone_id: zone.id, date: nextWeekday(zone.pickup_day, from), window: zone.pickup_window, volunteer_ids: [], capacity_stops: 15, status: "scheduled" }, "run");
+/** The first run a donor can still book in this zone (signup cutoff not passed, room left), or null. */
+export function nextRun(store, zone, { units = 1, donorId = null } = {}) {
+  return eligibleRuns(store, zone, { units, donorId, limit: 1 })[0] || null;
 }
 
 /**
@@ -89,11 +78,11 @@ function engineFor(store) {
     log: (phone) => convo(phone).log,
     state: (phone) => convo(phone).state,
     setState: (phone, state) => setState(store, convo(phone), state, { draft: null, pending_text: null, pending_images: [] }),
-    busy: (phone) => ["awaiting_followup", "awaiting_delivery", "awaiting_address"].includes(convo(phone).state),
+    busy: (phone) => ["awaiting_followup", "awaiting_delivery", "awaiting_address", "awaiting_pickup_date"].includes(convo(phone).state),
     /** A new item arrived while we were waiting on a question: drop the question, keep matched items. */
     prepareForItem(phone) {
       const c = convo(phone);
-      if (!["awaiting_followup", "awaiting_address"].includes(c.state)) return;
+      if (!["awaiting_followup", "awaiting_address", "awaiting_pickup_date"].includes(c.state)) return;
       const ids = c.draft?.matched_item_ids || [];
       setState(store, c, ids.length ? "awaiting_delivery" : "awaiting_item", { draft: ids.length ? { matched_item_ids: ids } : null });
     },
@@ -106,10 +95,14 @@ function engineFor(store) {
     hasPledgedDropoffs: (phone) => store.filter("items", (i) => i.donor_id === donor(phone).id && i.status === "dropoff_pledged").length > 0,
     details(phone) {
       const d = donor(phone);
+      const c = convo(phone);
       const zone = d.zone_id ? store.get("zones", d.zone_id) : null;
       const open = store.filter("items", (i) => i.donor_id === d.id && OPEN.includes(i.status));
       return {
-        state: convo(phone).state,
+        state: c.state,
+        pickup_date_options: c.state === "awaiting_pickup_date"
+          ? (c.draft?.run_options || []).map((id, i) => ({ option: i + 1, date: fmtDate(store.get("runs", id).date) }))
+          : null,
         zip: d.zip,
         neighborhood: zone?.name || null,
         pickup_day: zone ? zone.pickup_window : null,
@@ -154,7 +147,7 @@ async function route(store, convo, donor, body, cmd, images) {
 
   // Replies about items we asked a nonprofit about ("close" matches)
   const inquiries = store.filter("items", (i) => i.donor_id === donor.id && i.status === "inquiry");
-  if (inquiries.length && !["awaiting_followup", "awaiting_address"].includes(convo.state)) {
+  if (inquiries.length && !["awaiting_followup", "awaiting_address", "awaiting_pickup_date"].includes(convo.state)) {
     if (/^(yes|y|yep|yeah|they said yes)\b/i.test(body)) return confirmInquiries(store, convo, donor, inquiries);
     if (/^(other|no|nope|they said no)\b/i.test(body)) return rerouteInquiries(store, convo, donor, inquiries);
   }
@@ -208,7 +201,7 @@ async function route(store, convo, donor, body, cmd, images) {
           setState(store, convo, "awaiting_address");
           return "Great! What's your street address (and apt #)? We only share it with your volunteer driver.";
         }
-        return schedulePickup(store, convo, donor, zone);
+        return offerPickupDates(store, convo, donor, zone);
       }
       if (/^2\b|drop/i.test(body)) return scheduleDropoff(store, convo, donor);
       if (images.length || hasItemContent) {
@@ -221,7 +214,20 @@ async function route(store, convo, donor, body, cmd, images) {
     case "awaiting_address": {
       if (body.length < 6) return "Could you send your full street address (and apt #)?";
       store.update("donors", donor.id, { address: body });
-      return schedulePickup(store, convo, donor, store.get("zones", donor.zone_id));
+      return offerPickupDates(store, convo, donor, store.get("zones", donor.zone_id));
+    }
+
+    case "awaiting_pickup_date": {
+      // "1"/"2" here pick a week; the 1 = pickup / 2 = drop-off prompt is a different state.
+      const zone = store.get("zones", donor.zone_id);
+      const options = (convo.draft?.run_options || []).map((id) => store.get("runs", id)).filter(Boolean);
+      const pick = /^\s*(1\b|first|this)/i.test(body) ? 0 : /^\s*(2\b|second|next|later)/i.test(body) ? 1 : -1;
+      if (pick >= 0 && options[pick]) return choosePickupDate(store, convo, donor, zone, options[pick]);
+      if (images.length || (hasItemContent && pick < 0 && !/^\d+$/.test(body))) {
+        setState(store, convo, "awaiting_delivery", { draft: { matched_item_ids: convo.draft?.matched_item_ids || [] } });
+        return intake(store, convo, donor, zone, body, images, { append: true });
+      }
+      return datePrompt(options, zone);
     }
 
     case "dropoff_pledged": {
@@ -392,9 +398,37 @@ export function adminResolveInquiry(store, itemId, accepted) {
 
 export { inquiryEmail };
 
-function schedulePickup(store, convo, donor, zone) {
-  const run = nextRun(store, zone);
+/** Offer the next two pickup runs that still have room (or book the only one). */
+function offerPickupDates(store, convo, donor, zone) {
   const ids = convo.draft?.matched_item_ids || [];
+  const units = ids.map((id) => store.get("items", id)).reduce((s, i) => s + unitsFor(i), 0);
+  const runs = eligibleRuns(store, zone, { units, donorId: donor.id });
+  if (!runs.length) {
+    setState(store, convo, "awaiting_delivery", { draft: { matched_item_ids: ids } });
+    return "Sorry, our next few pickups are full. Reply 2 to drop it off yourself and we'll send the address and hours.";
+  }
+  if (runs.length === 1) return bookPickup(store, convo, donor, zone, runs[0], ids);
+  setState(store, convo, "awaiting_pickup_date", { draft: { matched_item_ids: ids, run_options: runs.map((r) => r.id) } });
+  return datePrompt(runs, zone);
+}
+
+function datePrompt(runs, zone) {
+  return `Which pickup works?\n${runs.map((r, i) => `${i + 1} = ${fmtDate(r.date)}`).join("\n")}\n(${zone.pickup_window.replace(/^\w+ /, "")})`;
+}
+
+/** Donor picked a week. Re-check it's still open (the cutoff may have passed, or it filled up). */
+function choosePickupDate(store, convo, donor, zone, run) {
+  const ids = convo.draft?.matched_item_ids || [];
+  const units = ids.map((id) => store.get("items", id)).reduce((s, i) => s + unitsFor(i), 0);
+  const still = eligibleRuns(store, zone, { units, donorId: donor.id, limit: 10 }).some((r) => r.id === run.id);
+  if (!still) {
+    const again = offerPickupDates(store, convo, donor, zone);
+    return `Sorry, the ${fmtDate(run.date)} pickup just closed. ${again}`;
+  }
+  return bookPickup(store, convo, donor, zone, run, ids);
+}
+
+function bookPickup(store, convo, donor, zone, run, ids) {
   for (const id of ids) {
     const item = store.get("items", id);
     store.update("items", id, { status: "pickup_scheduled", run_id: run.id });

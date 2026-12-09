@@ -23,6 +23,7 @@ const STATE_WORDS = {
   awaiting_followup: "We asked one follow-up question about the item(s) (condition/size); waiting for the answer.",
   awaiting_delivery: "Items are matched; waiting for them to choose volunteer pickup (1) or drop-off (2).",
   awaiting_address: "They chose pickup; waiting for their street address.",
+  awaiting_pickup_date: "We offered pickup dates (see pickup_date_options); waiting for them to pick 1 or 2.",
   dropoff_pledged: "They're dropping items off; waiting for them to say they've done it.",
 };
 
@@ -35,6 +36,7 @@ How to work:
 - A zip code → set_zip. If one message has a zip and an item, call set_zip first, then describe_items.
 - Answering our condition/size question → answer_followup.
 - Pickup or drop-off → choose_delivery. Street address → save_address.
+- Picking one of the pickup dates we offered ("the 19th works", "next week") → choose_pickup_date with its option number. Donors never choose a time of day: each neighborhood has one pickup window.
 - The nonprofit we asked said yes or no, or the donor would rather not wait → nonprofit_replied.
 - They've dropped it off → confirm_dropped_off. Wants to cancel and start fresh → start_over.
 - Questions about where, when, hours, what a place takes, their pickup date → get_details.
@@ -60,6 +62,7 @@ const TOOLS = [
   { name: "describe_items", description: "Match item(s) the donor wants to give to a nonprofit or drop-off site. Creates the items. Photos from the latest message are included automatically.", input_schema: obj({ description: { type: "string", description: "The donor's own words about the item(s): what, how many, condition, sizes. Use \"(photo)\" if they only sent a photo." } }) },
   { name: "answer_followup", description: "Give the donor's answer to our follow-up question about the item(s) (condition, size).", input_schema: obj({ answer: { type: "string" } }) },
   { name: "choose_delivery", description: "Donor chose how matched items get there: volunteer pickup or drop off themselves.", input_schema: obj({ method: { type: "string", enum: ["pickup", "dropoff"] } }) },
+  { name: "choose_pickup_date", description: "Donor picked one of the pickup dates we offered: option 1 (the earlier date) or 2 (the later one).", input_schema: obj({ option: { type: "integer", enum: [1, 2] } }) },
   { name: "save_address", description: "Save the donor's street address (and apt #) for a volunteer pickup.", input_schema: obj({ address: { type: "string" } }) },
   { name: "nonprofit_replied", description: "For items where we told the donor to ask the nonprofit first: 'yes' if the nonprofit will take it; 'no' if they won't, or the donor would rather send it elsewhere.", input_schema: obj({ answer: { type: "string", enum: ["yes", "no"] } }) },
   { name: "confirm_dropped_off", description: "Donor says they've dropped off their items.", input_schema: obj() },
@@ -169,6 +172,9 @@ async function runTool(name, input, { store, phone, images, step, engine }) {
     case "choose_delivery":
       if (s() !== "awaiting_delivery") return { error: "No matched items are waiting for a pickup/drop-off choice." };
       return done(input.method === "pickup" ? "1" : "2");
+    case "choose_pickup_date":
+      if (s() !== "awaiting_pickup_date") return { error: "We haven't offered pickup dates yet. They need to choose pickup first." };
+      return done(String(input.option === 2 ? 2 : 1));
     case "save_address": {
       if (s() !== "awaiting_address") return { error: "We only take an address after they choose pickup." };
       const address = String(input.address || "").trim();
@@ -200,8 +206,9 @@ function situation(store, phone, engine) {
     `Today is ${today}.`,
     `Donor zip: ${d.zip || "unknown"}${d.neighborhood ? ` (${d.neighborhood})` : ""}. Address on file: ${d.has_address ? "yes" : "no"}.`,
     `Conversation state: ${STATE_WORDS[d.state] || d.state}`,
+    d.pickup_date_options ? `Pickup date options: ${d.pickup_date_options.map((o) => `${o.option} = ${o.date}`).join(", ")}` : null,
     d.open_items.length ? `Open items: ${d.open_items.map((i) => `${i.name} (${i.status}${i.going_to ? ` → ${i.going_to.name}` : ""})`).join("; ")}` : "No open items.",
-  ].join("\n");
+  ].filter(Boolean).join("\n");
 }
 
 function history(log) {
