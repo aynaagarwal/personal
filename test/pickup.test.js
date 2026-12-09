@@ -456,3 +456,62 @@ test("the signup form's backup box puts runs on call instead of driving", async 
   assert.deepEqual(after.backup_ids, [id("Fay")]);
   assert.deepEqual(after.volunteer_ids, [id("Gus")]);
 });
+
+// --- 7. Hub and deliveries ----------------------------------------------------
+
+test("hub items go at_hub → out_for_delivery → delivered with a thank-you", async () => {
+  const run = await bookedRun();
+  const app = serve();
+  const np = itemsOf("sim:d1")[0].nonprofit_id;
+  try {
+    const base = `${app.url}/driver/${run.id}/${run.token}`;
+    await post(`${base}/stops/${donorId("sim:d1")}/picked_up`);
+    await post(`${base}/stops/${donorId("sim:d2")}/picked_up`);
+    await post(`${base}/unloaded`);
+    assert.equal(itemsOf("sim:d1")[0].status, "at_hub");
+
+    let html = await (await fetch(`${app.url}/admin/deliveries`)).text();
+    assert.match(html, /Hub deliveries/);
+    assert.match(html, /Receiving hours/);
+    assert.match(html, new RegExp(`/admin/deliveries/${np}/print`));
+
+    const print = await (await fetch(`${app.url}/admin/deliveries/${np}/print`)).text();
+    assert.match(print, /coats/);
+    assert.match(print, /Received by: _+/);
+    assert.match(print, /Fills this need/);
+
+    await post(`${app.url}/admin/deliveries/${np}/out`);
+    assert.equal(itemsOf("sim:d1")[0].status, "out_for_delivery");
+    const need = store.get("needs", itemsOf("sim:d1")[0].need_id);
+    const received = need.qty_received;
+
+    await post(`${app.url}/admin/deliveries/${np}/delivered`);
+    assert.equal(itemsOf("sim:d1")[0].status, "delivered");
+    assert.equal(itemsOf("sim:d2")[0].status, "delivered");
+    const qty = itemsOf("sim:d1")[0].quantity + itemsOf("sim:d2")[0].quantity;
+    assert.equal(store.get("needs", need.id).qty_received, received + qty);
+    assert.match(outboxTo("sim:d1").at(-1), /just arrived at .*Thank you, neighbor/);
+
+    const csv = await (await fetch(`${app.url}/admin/export.csv`)).text();
+    assert.match(csv.split("\n")[0], /size,.*handoff,pledged_at,picked_up_at,at_hub_at,out_for_delivery_at,delivered_at/);
+    html = await (await fetch(`${app.url}/admin/deliveries`)).text();
+    assert.match(html, /Nothing at the hub right now/);
+  } finally {
+    app.close();
+  }
+});
+
+test("a nonprofit declining an item at the hub releases the pledge", async () => {
+  await bookedRun();
+  const item = itemsOf("sim:d1")[0];
+  store.update("items", item.id, { status: "at_hub" });
+  const before = store.get("needs", item.need_id).qty_pledged;
+  const app = serve();
+  try {
+    await post(`${app.url}/admin/items/${item.id}/declined`, { reason: "the nonprofit couldn't use it" });
+  } finally {
+    app.close();
+  }
+  assert.equal(store.get("items", item.id).status, "declined");
+  assert.equal(store.get("needs", item.need_id).qty_pledged, before - item.quantity);
+});

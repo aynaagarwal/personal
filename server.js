@@ -15,6 +15,7 @@ import { sendSms, fetchTwilioMedia, validTwilioRequest, twiml, twilioEnabled } f
 import * as views from "./src/views.js";
 import * as driver from "./src/driver.js";
 import { askDriversToConfirm, textBackups } from "./src/volunteers.js";
+import { hubDeliveries, deliveryGroup, markOutForDelivery, markAllDelivered } from "./src/deliveries.js";
 import { todayNY } from "./src/time.js";
 
 export function createApp(store = new Store()) {
@@ -256,8 +257,22 @@ export function createApp(store = new Store()) {
     store.update("needs", n.id, { active: !n.active });
     res.redirect("/admin");
   });
+  admin.get("/deliveries", (req, res) => res.send(views.deliveriesPage({ groups: hubDeliveries(store) })));
+  admin.get("/deliveries/:npId/print", (req, res) => {
+    const group = deliveryGroup(store, req.params.npId);
+    if (!group) return res.redirect("/admin/deliveries");
+    res.send(views.deliveryList({ group }));
+  });
+  admin.post("/deliveries/:npId/out", (req, res) => {
+    markOutForDelivery(store, req.params.npId);
+    res.redirect("/admin/deliveries");
+  });
+  admin.post("/deliveries/:npId/delivered", async (req, res) => {
+    for (const note of markAllDelivered(store, req.params.npId)) await sendSms(store, note.phone, note.text, { kind: "thank_you" });
+    res.redirect("/admin/deliveries");
+  });
   admin.get("/export.csv", (req, res) => {
-    const cols = ["created_at", "zone_id", "name", "category", "quantity", "condition", "sizes", "restricted", "match_type", "nonprofit_id", "status", "run_id", "classified_by"];
+    const cols = ["created_at", "zone_id", "name", "category", "quantity", "condition", "sizes", "size", "restricted", "match_type", "nonprofit_id", "status", "run_id", "handoff", "pledged_at", "picked_up_at", "at_hub_at", "out_for_delivery_at", "delivered_at", "decline_reason", "classified_by"];
     const rows = store.all("items").map((i) => cols.map((c) => `"${String(i[c] ?? "").replace(/"/g, '""')}"`).join(","));
     res.type("text/csv").attachment("items.csv").send([cols.join(","), ...rows].join("\n"));
   });

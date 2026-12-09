@@ -15,7 +15,7 @@ export function layout(title, body, { nav = true } = {}) {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · ${esc(BRAND)}</title><link rel="stylesheet" href="/style.css"></head>
 <body>${nav ? `<header class="top"><a class="brand" href="/">${esc(BRAND)}</a>
-<nav><a href="/give">Give</a><a href="/volunteer">Volunteer</a><a href="/simulator">SMS simulator</a><a href="/admin">Coordinator</a></nav></header>` : ""}
+<nav><a href="/give">Give</a><a href="/volunteer">Volunteer</a><a href="/simulator">SMS simulator</a><a href="/admin">Coordinator</a><a href="/admin/deliveries">Deliveries</a></nav></header>` : ""}
 <main>${body}</main></body></html>`;
 }
 
@@ -176,6 +176,7 @@ export function adminPage({ store, drives, aiOn, twilioOn }) {
       <div><b>${donors.filter((d) => d.waitlist).length}</b><span>waitlist (other zips)</span></div>
       <div><b>${items.length}</b><span>items offered</span></div>
       <div><b>${items.length ? Math.round((accepted / items.length) * 100) : 0}%</b><span>matched to a partner</span></div>
+      <div><b><a href="/admin/deliveries">${items.filter((i) => ["at_hub", "out_for_delivery"].includes(i.status)).length}</a></b><span>at the hub / out for delivery</span></div>
       <div><b>${delivered}</b><span>items delivered</span></div>
       <div><b>${repeat}</b><span>repeat donors</span></div>
     </div>
@@ -223,7 +224,7 @@ export function adminPage({ store, drives, aiOn, twilioOn }) {
         <td>${i.quantity > 1 ? `${i.quantity} × ` : ""}${esc(i.name)}<br><span class="small muted">${esc(CATEGORIES[i.category] || i.category)}${i.condition ? ` · ${esc(i.condition)}` : ""}${i.sizes ? ` · ${esc(i.sizes)}` : ""}${i.restricted ? ` · ⛔ ${esc(i.restricted)}` : ""}</span></td>
         <td class="small">${esc(zoneName(i.zone_id))}</td><td class="small">${esc(npName(i.nonprofit_id))}</td>
         <td class="small">${esc(STATUS_LABEL[i.status] || i.status)}</td>
-        <td class="actions">${i.status === "inquiry" ? inquiryActions(store, i) : ""}${["pickup_scheduled", "dropoff_pledged", "picked_up", "matched"].includes(i.status) ? `<form method="post" action="/admin/items/${i.id}/delivered"><button>Delivered ✓</button></form><form method="post" action="/admin/items/${i.id}/declined"><button>Declined</button></form>` : ""}</td></tr>`,
+        <td class="actions">${i.status === "inquiry" ? inquiryActions(store, i) : ""}${["pickup_scheduled", "dropoff_pledged", "picked_up", "at_hub", "out_for_delivery", "not_found", "matched"].includes(i.status) ? `<form method="post" action="/admin/items/${i.id}/delivered"><button>Delivered ✓</button></form><form method="post" action="/admin/items/${i.id}/declined"><button>Declined</button></form>` : ""}</td></tr>`,
       )
       .join("") || '<tr><td colspan="6" class="muted">Nothing yet — try the SMS simulator.</td></tr>'}</tbody></table>
 
@@ -360,5 +361,51 @@ export function askPage({ item, nonprofit, email, smsNumber }) {
     <div class="card"><p><strong>Subject:</strong> ${esc(email.subject)}</p><pre class="draft" id="draft">${esc(email.body)}</pre></div>
     <p>${email.mailto ? `<a class="btn" href="${esc(email.mailto)}">Open in my email app</a> ` : ""}<button type="button" onclick="navigator.clipboard.writeText(document.getElementById('draft').innerText).then(()=>this.textContent='Copied!')">Copy text</button></p>
     <p>When they reply, text <strong>YES</strong>${smsNumber ? ` to ${esc(smsNumber)}` : ""} and we'll set up pickup or drop-off. If they can't use it, text <strong>OTHER</strong> and we'll find it another home.</p>`,
+  );
+}
+
+export function deliveriesPage({ groups }) {
+  const total = groups.reduce((s, g) => s + g.items.length, 0);
+  return layout(
+    "Deliveries",
+    `<h1>Hub deliveries</h1>
+    <p class="lead">Items unloaded at the hub after Saturday pickups, grouped by nonprofit. Sort and check them Sunday/Monday, then deliver Tuesday–Thursday during each nonprofit's receiving hours.</p>
+    ${total ? "" : '<p class="muted">Nothing at the hub right now. Items show up here once a driver taps "Unloaded at hub".</p>'}
+    ${groups
+      .map(
+        ({ nonprofit: np, items, out }) => `<section class="card">
+      <h2>${esc(np.name)} <span class="small muted">${items.length} item${items.length === 1 ? "" : "s"}${out ? " · out for delivery" : ""}</span></h2>
+      <p class="small">${esc(np.address || "No address on file")}<br>Receiving hours: ${esc(np.dropoff_hours || "call ahead")}${np.phone ? ` · ${esc(np.phone)}` : ""}</p>
+      <table><thead><tr><th>Item</th><th>Qty</th><th>Condition</th><th>Size</th><th>Fills</th><th>Status</th><th></th></tr></thead><tbody>
+      ${items
+        .map(
+          (i) => `<tr><td>${esc(i.name)}</td><td>${i.quantity || 1}</td><td>${esc(i.condition || "")}</td><td>${esc(SIZE_LABEL[i.size] || "")}</td><td class="small">${esc(i.need_title)}</td>
+        <td class="small">${esc(STATUS_LABEL[i.status])}</td>
+        <td class="actions"><form method="post" action="/admin/items/${i.id}/declined"><input type="hidden" name="reason" value="the nonprofit couldn't use it"><button title="Release the pledge and let the donor know">Declined</button></form></td></tr>`,
+        )
+        .join("")}</tbody></table>
+      <div class="actions">
+        <a class="btn" href="/admin/deliveries/${esc(np.id)}/print" target="_blank">Printable delivery list</a>
+        ${out ? "" : `<form method="post" action="/admin/deliveries/${esc(np.id)}/out"><button>Out for delivery</button></form>`}
+        <form method="post" action="/admin/deliveries/${esc(np.id)}/delivered"><button title="Marks every item delivered and texts each donor a thank-you">Delivered (all)</button></form>
+      </div></section>`,
+      )
+      .join("")}`,
+  );
+}
+
+export function deliveryList({ group: { nonprofit: np, items } }) {
+  return layout(
+    `Delivery for ${np.name}`,
+    `<p class="noprint"><a href="/admin/deliveries">← Deliveries</a> · <button onclick="print()">Print</button></p>
+    <h1>${esc(BRAND)} delivery</h1>
+    <p><b>${esc(np.name)}</b><br>${esc(np.address || "")}<br>Receiving hours: ${esc(np.dropoff_hours || "call ahead")}</p>
+    <table><thead><tr><th>Item</th><th>Qty</th><th>Condition</th><th>Size</th><th>Fills this need</th></tr></thead><tbody>
+    ${items.map((i) => `<tr><td>${esc(i.name)}</td><td>${i.quantity || 1}</td><td>${esc(i.condition || "")}</td><td>${esc(SIZE_LABEL[i.size] || "")}</td><td>${esc(i.need_title)}</td></tr>`).join("")}
+    </tbody></table>
+    <p>Total: ${items.reduce((s, i) => s + (i.quantity || 1), 0)} pieces</p>
+    <p style="margin-top:3rem">Received by: ______________________________ &nbsp; Date: ____________</p>
+    <p class="small muted">Anything you can't use, tell your driver and we'll take it back and let the donor know.</p>`,
+    { nav: false },
   );
 }
