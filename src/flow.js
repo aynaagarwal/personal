@@ -7,11 +7,11 @@
 //        │                                                  (awaiting_pickup_date: 1=this week, 2=next)  │
 //        └──────────────── any new photo/text starts another item ◀─────── done ◀───────────────────┘
 import { Store, normalizeZip, zoneForZip } from "./store.js";
-import { classify, aiEnabled } from "./classify.js";
+import { classify, aiEnabled, guessSize, sizeFromWords } from "./classify.js";
 import { converse } from "./converse.js";
 import { matchItem, inquiryEmail, fallbackFor } from "./match.js";
 import { eligibleRuns, unitsFor } from "./runs.js";
-import { fmtDate } from "./time.js";
+import { fmtDate, now } from "./time.js";
 import { CATEGORIES } from "./categories.js";
 import { NO_FALLBACK_TEXT } from "./dropoff_sites.js";
 
@@ -197,6 +197,8 @@ async function route(store, convo, donor, body, cmd, images) {
     case "awaiting_delivery": {
       const zone = store.get("zones", donor.zone_id);
       if (/^1\b|pick ?up/i.test(body)) {
+        const matched = (convo.draft?.matched_item_ids || []).map((id) => store.get("items", id)).filter(Boolean);
+        if (matched.length && matched.every((i) => tooBigForPickup(zone, i))) return deliveryPrompt(zone, matched);
         if (!donor.address) {
           setState(store, convo, "awaiting_address");
           return "Great! What's your street address (and apt #)? We only share it with your volunteer driver.";
@@ -276,9 +278,19 @@ export function applyAnswer(items, answer) {
     ...i,
     condition: i.condition || condition || "good",
     sizes: i.sizes || (sizeLike ? a.slice(0, 40) : null),
+    size: i.size || sizeFromWords(a) || null,
     donor_note: a.slice(0, 200),
   }));
 }
+
+/** Size to store: what we know, else a cautious guess (furniture and baby gear count as small furniture). */
+function sizeOf(item) {
+  return item.size || guessSize(item.category, item.name) || "small_furniture";
+}
+
+/** Too big for this zone's volunteer pickups? */
+export const tooBigForPickup = (zone, item) => item.size === "large" && !zone.pickup_allows_large;
+const TOO_BIG_REASON = "too big for our volunteer cars right now";
 
 function presentMatches(store, convo, donor, zone, items, sourceText, { append = false, source } = {}) {
   const prev = append ? (convo.draft?.matched_item_ids || []) : [];
@@ -298,6 +310,7 @@ function presentMatches(store, convo, donor, zone, items, sourceText, { append =
       condition: it.condition,
       sizes: it.sizes,
       restricted: it.restricted,
+      size: it.restricted ? null : sizeOf(it),
       donor_note: it.donor_note || sourceText || null,
       classified_by: source || convo.draft?.source || null,
       match_type: m.type,
@@ -322,7 +335,7 @@ function presentMatches(store, convo, donor, zone, items, sourceText, { append =
     return `${lines.join("\n")}\n\nThanks for checking before tossing it! Send a photo anytime you have something else to give.`;
   }
   setState(store, convo, "awaiting_delivery", { draft: { matched_item_ids: matchedIds } });
-  return `${lines.join("\n")}\n\n${deliveryPrompt(zone)}`;
+  return `${lines.join("\n")}\n\n${deliveryPrompt(zone, matchedIds.map((id) => store.get("items", id)))}`;
 }
 
 /**
@@ -337,9 +350,14 @@ export function orgCard(np, { indent = "", address = true } = {}) {
   ].filter(Boolean);
 }
 
-function deliveryPrompt(zone) {
+function deliveryPrompt(zone, items = []) {
+  const big = items.filter((i) => i && tooBigForPickup(zone, i));
+  if (big.length && big.length === items.length) {
+    return `Your ${big.map((i) => i.name).join(", ")} ${big.length > 1 ? "are" : "is"} ${TOO_BIG_REASON}, so ${big.length > 1 ? "they'll" : "it'll"} need a drop-off. Reply 2 and we'll send the address and hours.`;
+  }
   const pickupLabel = { stoop: "stoop pickup", doorman: "doorman pickup", business: "pickup" }[zone.pickup_model] || "pickup";
-  return `How should it get there?\n1 = Volunteer ${pickupLabel} ${zone.pickup_window}\n2 = I'll drop it off myself`;
+  const note = big.length ? `\n(Your ${big.map((i) => i.name).join(", ")} ${big.length > 1 ? "are" : "is"} ${TOO_BIG_REASON}, so ${big.length > 1 ? "those need" : "that needs"} a drop-off either way.)` : "";
+  return `How should it get there?\n1 = Volunteer ${pickupLabel} ${zone.pickup_window}\n2 = I'll drop it off myself${note}`;
 }
 
 export function publicUrl() {
@@ -368,7 +386,7 @@ export function confirmInquiries(store, convo, donor, items) {
   setState(store, convo, "awaiting_delivery", { draft: { matched_item_ids: [...prior, ...ids] } });
   const np = store.get("nonprofits", items[0].nonprofit_id);
   const names = items.map((i) => i.name).join(", ");
-  return `Great news — ${np?.name || "they"} will take your ${names}! 🎉\n\n${deliveryPrompt(store.get("zones", donor.zone_id))}`;
+  return `Great news — ${np?.name || "they"} will take your ${names}! 🎉\n\n${deliveryPrompt(store.get("zones", donor.zone_id), items)}`;
 }
 
 /** Nonprofit said no (or donor doesn't want to wait): send to the general reuse partner. */
@@ -383,7 +401,7 @@ export function rerouteInquiries(store, convo, donor, items) {
   const ids = items.map((i) => i.id);
   const prior = convo.state === "awaiting_delivery" ? convo.draft?.matched_item_ids || [] : [];
   setState(store, convo, "awaiting_delivery", { draft: { matched_item_ids: [...prior, ...ids] } });
-  return `No problem — ${general.name} can put your ${items.map((i) => i.name).join(", ")} to use. 👍\n${orgCard(general).join("\n")}\n\n${deliveryPrompt(store.get("zones", donor.zone_id))}`;
+  return `No problem — ${general.name} can put your ${items.map((i) => i.name).join(", ")} to use. 👍\n${orgCard(general).join("\n")}\n\n${deliveryPrompt(store.get("zones", donor.zone_id), items)}`;
 }
 
 /** Admin-side helpers: same transitions, driven from the coordinator dashboard. */
@@ -401,7 +419,7 @@ export { inquiryEmail };
 /** Offer the next two pickup runs that still have room (or book the only one). */
 function offerPickupDates(store, convo, donor, zone) {
   const ids = convo.draft?.matched_item_ids || [];
-  const units = ids.map((id) => store.get("items", id)).reduce((s, i) => s + unitsFor(i), 0);
+  const units = pickupUnits(store, zone, ids);
   const runs = eligibleRuns(store, zone, { units, donorId: donor.id });
   if (!runs.length) {
     setState(store, convo, "awaiting_delivery", { draft: { matched_item_ids: ids } });
@@ -419,7 +437,7 @@ function datePrompt(runs, zone) {
 /** Donor picked a week. Re-check it's still open (the cutoff may have passed, or it filled up). */
 function choosePickupDate(store, convo, donor, zone, run) {
   const ids = convo.draft?.matched_item_ids || [];
-  const units = ids.map((id) => store.get("items", id)).reduce((s, i) => s + unitsFor(i), 0);
+  const units = pickupUnits(store, zone, ids);
   const still = eligibleRuns(store, zone, { units, donorId: donor.id, limit: 10 }).some((r) => r.id === run.id);
   if (!still) {
     const again = offerPickupDates(store, convo, donor, zone);
@@ -428,26 +446,40 @@ function choosePickupDate(store, convo, donor, zone, run) {
   return bookPickup(store, convo, donor, zone, run, ids);
 }
 
+const pickupUnits = (store, zone, ids) =>
+  ids.map((id) => store.get("items", id)).filter((i) => !tooBigForPickup(zone, i)).reduce((s, i) => s + unitsFor(i), 0);
+
 function bookPickup(store, convo, donor, zone, run, ids) {
-  for (const id of ids) {
-    const item = store.get("items", id);
-    store.update("items", id, { status: "pickup_scheduled", run_id: run.id });
+  const items = ids.map((id) => store.get("items", id));
+  const big = items.filter((i) => tooBigForPickup(zone, i));
+  for (const item of items.filter((i) => !big.includes(i))) {
+    store.update("items", item.id, { status: "pickup_scheduled", run_id: run.id });
     pledge(store, item);
   }
   setState(store, convo, "done", { draft: null });
-  return `You're on the ${fmtDate(run.date)} pickup (${run.window.replace(/^\w+ /, "")}). 🙌\n${zone.pickup_instructions}\nWe'll text a reminder the night before and let you know where it ends up.`;
+  let text = `You're on the ${fmtDate(run.date)} pickup (${run.window.replace(/^\w+ /, "")}). 🙌\n${zone.pickup_instructions}\nWe'll text a reminder the night before and let you know where it ends up.`;
+  if (big.length) {
+    text += `\n\nYour ${big.map((i) => i.name).join(", ")} ${big.length > 1 ? "are" : "is"} ${TOO_BIG_REASON}. ${dropoffDetails(store, big.map((i) => i.id))}`;
+    setState(store, convo, "dropoff_pledged", { draft: null });
+  }
+  return text;
 }
 
 function scheduleDropoff(store, convo, donor) {
   const ids = convo.draft?.matched_item_ids || [];
+  setState(store, convo, "dropoff_pledged", { draft: null });
+  return dropoffDetails(store, ids);
+}
+
+/** Pledge items as drop-offs and say where to bring them. */
+function dropoffDetails(store, ids) {
   const byNp = {};
   for (const id of ids) {
     const item = store.get("items", id);
-    store.update("items", id, { status: "dropoff_pledged" });
+    store.update("items", id, { status: "dropoff_pledged", run_id: null, pledged_at: now().toISOString() });
     pledge(store, item);
     (byNp[item.nonprofit_id] ||= []).push(item.name);
   }
-  setState(store, convo, "dropoff_pledged", { draft: null });
   const where = Object.entries(byNp).map(([npId, names]) => {
     const np = store.get("nonprofits", npId);
     return [`📍 ${np.name}`, np.address, `Hours: ${np.dropoff_hours}`, np.phone && `📞 ${np.phone}`, np.how, `(${names.join(", ")})`].filter(Boolean).join("\n");

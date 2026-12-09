@@ -102,3 +102,62 @@ test("choosing a week after its cutoff passed offers the open weeks again", asyn
   assert.match(r, /Dec 12 pickup just closed/);
   assert.match(r, /1 = Sat, Dec 19/);
 });
+
+// --- 3. Size and capacity ---------------------------------------------------
+
+test("capacity by units: furniture fills a run before the stop cap does", async () => {
+  const bk = zone("zone_bk");
+  const run12 = store.find("runs", (r) => r.zone_id === bk.id && r.date === "2026-12-12");
+  store.update("runs", run12.id, { capacity_units: 5 });
+  assert.equal(unitsFor({ size: "bag", quantity: 3 }), 1, "a bag counts once, whatever is in it");
+  assert.equal(unitsFor({ size: "small_furniture", quantity: 2 }), 8, "furniture counts per piece");
+
+  // 2 chairs = 8 units: too much for the 12th (5 units), so the first option is the 19th.
+  await say("sim:ch", "11215");
+  let r = await say("sim:ch", "2 chairs, good");
+  r = await say("sim:ch", "1");
+  r = await say("sim:ch", "50 Prospect Park W");
+  assert.match(r, /1 = Sat, Dec 19/);
+  assert.doesNotMatch(r, /Dec 12/);
+
+  // Coats (1 unit) still fit on the 12th.
+  r = await coatsReady("sim:bagonly");
+  assert.match(r, /1 = Sat, Dec 12/);
+});
+
+test("the stop cap still applies", async () => {
+  const run12 = store.find("runs", (r) => r.zone_id === "zone_bk" && r.date === "2026-12-12");
+  store.update("runs", run12.id, { capacity_stops: 1 });
+  await coatsReady("sim:s1");
+  await say("sim:s1", "1");
+  const r = await coatsReady("sim:s2");
+  assert.match(r, /1 = Sat, Dec 19/);
+});
+
+test("a large item in a zone without large pickups is offered drop-off only", async () => {
+  await say("sim:big", "11215");
+  let r = await say("sim:big", "dresser, good condition");
+  assert.match(r, /too big for our volunteer cars/);
+  assert.doesNotMatch(r, /1 = Volunteer/);
+  r = await say("sim:big", "1");
+  assert.match(r, /too big/);
+  assert.equal(itemsOf("sim:big")[0].status, "matched", "nothing was booked");
+  r = await say("sim:big", "2");
+  assert.match(r, /Here's where to bring it/);
+  assert.equal(itemsOf("sim:big")[0].status, "dropoff_pledged");
+
+  // A zone that allows large pickups offers pickup as usual.
+  store.update("zones", "zone_bk", { pickup_allows_large: true });
+  await say("sim:big2", "11215");
+  r = await say("sim:big2", "dresser, good condition");
+  assert.match(r, /1 = Volunteer stoop pickup/);
+});
+
+test("size is folded into the one follow-up question, never asked separately", async () => {
+  await say("sim:carrier", "11238");
+  let r = await say("sim:carrier", "baby carrier");
+  assert.match(r, /condition.*bag or box/is);
+  r = await say("sim:carrier", "good, fits in a bag");
+  assert.match(r, /How should it get there/);
+  assert.equal(itemsOf("sim:carrier")[0].size, "bag");
+});

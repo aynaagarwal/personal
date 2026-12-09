@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CATEGORIES, CATEGORY_KEYS, CONDITIONS, RESTRICTED } from "./categories.js";
+import { SIZES } from "./runs.js";
 
 const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5-5";
 
@@ -19,6 +20,10 @@ const ItemSchema = z.object({
   condition: z.enum(CONDITIONS).nullable().describe("null if you can't tell from the photo/text"),
   sizes: z.string().nullable().describe("Clothing/shoe sizes or rough dimensions if relevant, else null"),
   restricted: z.enum(Object.keys(RESTRICTED)).nullable().describe("Set when the item is one partners can't accept"),
+  size: z
+    .enum(SIZES)
+    .nullable()
+    .describe("Space it takes in a volunteer's car: bag (fits in a shopping bag), box (a moving box), small_furniture (fits in a hatchback: chair, nightstand, stroller), large (needs a van: dresser, sofa, bed frame). null if you can't tell and it matters."),
 });
 
 const ClassificationSchema = z.object({
@@ -46,7 +51,8 @@ Guidance:
 - Furniture that fits in a hatchback (chair, nightstand, lamp) is furniture_small; dressers, sofas, bed frames are furniture_large.
 - Judge condition conservatively from the photo. If you can't tell, use null.
 - Ask a follow-up only when it changes where the item can go: condition when unknown, kids' clothing size, whether electronics work. Keep it under 120 characters, friendly, SMS style.
-- If the donor's text already answers something, don't ask again.`;
+- If the donor's text already answers something, don't ask again.
+- Estimate size for every item. Clothes, linens, toys and books are usually bag or box. When the size of furniture or baby gear isn't clear, set size to null and fold a size question into your one follow-up (e.g. "What condition is it in, and would it fit in a hatchback?"). Never ask two separate questions.`;
 
 let client = null;
 function getClient() {
@@ -142,22 +148,46 @@ export function keywordClassify(text) {
     const hit = re.exec(t);
     if (!hit) continue;
     if (kind === "restricted") {
-      items.push({ name: key.replace(/_/g, " "), category: "other", quantity: 1, condition: null, sizes: null, restricted: key });
+      items.push({ name: key.replace(/_/g, " "), category: "other", quantity: 1, condition: null, sizes: null, restricted: key, size: null });
     } else if (!items.some((i) => i.category === key)) {
       const qty = Number((t.match(/\b(\d{1,3})\b(?!\d)/) || [])[1]) || 1;
-      items.push({ name: hit[0].toLowerCase(), category: key, quantity: qty > 500 ? 1 : qty, condition: guessCondition(t), sizes: null, restricted: null });
+      items.push({ name: hit[0].toLowerCase(), category: key, quantity: qty > 500 ? 1 : qty, condition: guessCondition(t), sizes: null, restricted: null, size: guessSize(key, t) });
     }
     if (items.length >= 3) break;
   }
   if (!items.length && t.trim()) {
-    items.push({ name: t.trim().slice(0, 40), category: "other", quantity: 1, condition: guessCondition(t), sizes: null, restricted: null });
+    items.push({ name: t.trim().slice(0, 40), category: "other", quantity: 1, condition: guessCondition(t), sizes: null, restricted: null, size: guessSize("other", t) });
   }
   const needsCondition = items.some((i) => !i.restricted && !i.condition);
-  return {
-    items,
-    followup_question: needsCondition ? "What condition is it in? Reply NEW, GOOD, or WORN." : null,
-    not_donatable_reason: null,
-  };
+  const needsSize = items.some((i) => !i.restricted && !i.size);
+  // One question at most: size is folded into the condition question when both are unknown.
+  const followup_question = needsCondition && needsSize
+    ? "What condition is it in (NEW, GOOD or WORN), and would it fit in a bag or box, or is it furniture-sized?"
+    : needsCondition
+      ? "What condition is it in? Reply NEW, GOOD, or WORN."
+      : needsSize ? "Would it fit in a bag or box, or is it furniture-sized?" : null;
+  return { items, followup_question, not_donatable_reason: null };
+}
+
+/** Size from the words used, else from the category; null when it matters and isn't clear. */
+export function guessSize(category, text = "") {
+  const fromWords = sizeFromWords(text);
+  if (fromWords) return fromWords;
+  if (category === "furniture_large") return "large";
+  if (category === "furniture_small") return "small_furniture";
+  if (category === "baby_gear") return null; // a carrier fits in a bag; a stroller doesn't — ask
+  if (["books", "housewares", "electronics", "toys_games", "school_supplies", "hygiene_unopened"].includes(category)) return "box";
+  return "bag";
+}
+
+/** Size words in a donor's text or follow-up answer. */
+export function sizeFromWords(text) {
+  const t = String(text || "");
+  if (/\b(huge|needs a van|won'?t fit|sofa|couch|dresser|bed ?frame|wardrobe)\b/i.test(t)) return "large";
+  if (/\b(furniture|big|bulky|hatchback|car|stroller|high ?chair)\b/i.test(t)) return "small_furniture";
+  if (/\bbox(es)?\b/i.test(t)) return "box";
+  if (/\bbags?\b/i.test(t)) return "bag";
+  return null;
 }
 
 function guessCondition(t) {

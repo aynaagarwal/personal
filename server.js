@@ -4,10 +4,11 @@ import express from "express";
 import multer from "multer";
 import { Store, normalizeZip, zoneForZip } from "./src/store.js";
 import { seed, EXAMPLE_NONPROFITS, ZONE_SETTINGS } from "./src/seed.js";
-import { ZONE_DEFAULTS, newRun } from "./src/runs.js";
+import { ZONE_DEFAULTS, newRun, unitsFor } from "./src/runs.js";
+import { now } from "./src/time.js";
 import { DROPOFF_SITES } from "./src/dropoff_sites.js";
-import { handleInbound, markDelivered, markDeclined, nextRun, adminResolveInquiry } from "./src/flow.js";
-import { classify, aiEnabled } from "./src/classify.js";
+import { handleInbound, markDelivered, markDeclined, nextRun, adminResolveInquiry, tooBigForPickup } from "./src/flow.js";
+import { classify, aiEnabled, guessSize } from "./src/classify.js";
 import { matchItem, driveProgress, inquiryEmail } from "./src/match.js";
 import { CATEGORIES } from "./src/categories.js";
 import { sendSms, fetchTwilioMedia, validTwilioRequest, twiml, twilioEnabled } from "./src/sms.js";
@@ -65,26 +66,33 @@ export function createApp(store = new Store()) {
     if (!images.length && !description.trim()) return res.status(400).send(views.giveForm({ zones: store.all("zones"), error: "Add a photo or a short description." }));
     const result = await classify({ text: `${description}${condition ? ` (condition: ${condition})` : ""}`, images });
 
-    const run = delivery === "pickup" ? nextRun(store, zone) : null;
+    const items = result.items.slice(0, 3).map((it) => ({ ...it, condition: condition || it.condition || "good", size: it.restricted ? null : it.size || guessSize(it.category, `${it.name} ${description}`) || "small_furniture" }));
+    const pickupUnits = items.filter((i) => !i.restricted && !tooBigForPickup(zone, i)).reduce((s, i) => s + unitsFor(i), 0);
+    // The web form has no week picker: it books the first run that's still open and has room.
+    const run = delivery === "pickup" ? nextRun(store, zone, { units: pickupUnits, donorId: donor.id }) : null;
     const lines = [];
     const dropoffs = new Map();
     const asks = [];
     const orgs = new Map();
-    for (const it of result.items.slice(0, 3)) {
-      const item = { ...it, condition: condition || it.condition || "good" };
+    if (delivery === "pickup" && !run) lines.push("Our next pickups are full, so we've listed where to drop things off instead.");
+    for (const item of items) {
       const m = matchItem(store, { ...item, donor_note: description }, zone.id);
       const ok = m.type === "need" || m.type === "general";
       const ask = m.type === "ask";
+      const big = tooBigForPickup(zone, item);
+      const onRun = ok && run && !big;
       const row = store.insert("items", {
         donor_id: donor.id, zone_id: zone.id, name: item.name, category: item.category, category_label: CATEGORIES[item.category],
-        quantity: item.quantity, condition: item.condition, sizes: item.sizes, restricted: item.restricted, donor_note: description || null,
+        quantity: item.quantity, condition: item.condition, sizes: item.sizes, size: item.size, restricted: item.restricted, donor_note: description || null,
         classified_by: result.source, match_type: m.type, need_id: m.need?.id || null, nonprofit_id: m.nonprofit?.id || null,
-        status: ok ? (run ? "pickup_scheduled" : "dropoff_pledged") : ask ? "inquiry" : "info_only", run_id: ok && run ? run.id : null,
+        status: onRun ? "pickup_scheduled" : ok ? "dropoff_pledged" : ask ? "inquiry" : "info_only", run_id: onRun ? run.id : null,
+        handoff: onRun && zone.pickup_model === "business" ? true : undefined,
+        pledged_at: ok && !onRun ? now().toISOString() : undefined,
       }, "itm");
       if (ok && m.need) store.update("needs", m.need.id, { qty_pledged: m.need.qty_pledged + (row.quantity || 1) });
-      if (ok && !run) dropoffs.set(m.nonprofit.id, m.nonprofit);
+      if (ok && !onRun) dropoffs.set(m.nonprofit.id, m.nonprofit);
       if (m.nonprofit && m.type !== "restricted") orgs.set(m.nonprofit.id, m.nonprofit);
-      lines.push(`${item.quantity > 1 ? `${item.quantity} × ` : ""}${item.name}: ${m.message}`);
+      lines.push(`${item.quantity > 1 ? `${item.quantity} × ` : ""}${item.name}: ${m.message}${ok && big && delivery === "pickup" ? " It's too big for our volunteer cars right now, so it needs a drop-off." : ""}`);
       if (ask) asks.push(row);
     }
     const anyOk = store.filter("items", (i) => i.donor_id === donor.id && i.run_id === run?.id).length > 0;
