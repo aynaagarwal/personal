@@ -9,19 +9,28 @@ This playbook covers the people side of the pilot. The app supports each step, a
 | **Coordinator** (you) | 1 | Keeps needs lists current, sends announcements, assigns volunteers, marks items delivered |
 | **Nonprofit contact** | 1 per partner | Sends needs (item, quantity, condition, deadline) and accepts or declines items when they arrive |
 | **Block captain / building partner** | 2–5 per zone | Promotes drives in their PTA, building, congregation or Buy Nothing group |
-| **Volunteer driver** | 2 per run | Drives one route, about 2–3 hours |
+| **Volunteer driver** | 2 per run, plus on-call backups | Confirms by text on Thursday, drives one route (about 2–3 hours) to the hub |
 
-## Weekly rhythm (for a Saturday zone; SoHo runs the same pattern three days earlier for its Wednesday pickup)
+## Weekly rhythm (Saturday zones: Park Slope + Prospect Heights, Upper West Side)
+
+Each zone has one fixed pickup window and, by default, a **hub**: Saturday pickups go to the hub, get sorted, and reach each nonprofit on a weekday. (A zone set to `same_day` skips the hub and drivers deliver on Saturday.)
 
 | When | What | Where in the app |
 |---|---|---|
 | **Monday** | Check in with each nonprofit. Update quantities, add new needs, pause ones that are filled. | `/admin` → Nonprofit needs |
 | **Tuesday** | Send the zone announcement naming 1–2 specific needs ("40 kids need coats"). | `/admin` → Announce |
-| **Tuesday–Friday** | Texts come in and items get matched. Watch the "Incoming items" table for anything odd. | `/admin` |
-| **Thursday** | Check that each run has 2 volunteers. If not, ask block captains to recruit. | `/admin` → Upcoming pickup runs |
-| **Friday evening** | Send the night-before reminders and text the route sheet link to the drivers. | `/admin` → Send reminders, Route sheet |
-| **Saturday** | Drivers do the route and tap **Picked up**, then **Delivered** at the nonprofit. Donors get their thank-you text automatically. | `/admin/runs/:id` |
-| **Sunday** | Review the numbers and post the drive's progress where neighbors will see it (Nextdoor, PTA newsletter, building lobby). | `/admin` stats |
+| **Tuesday–Thursday** | Texts come in and items get matched. Donors pick this week's or next week's pickup. Watch "Incoming items" for anything odd. | `/admin` |
+| **Thursday 8pm: signup cutoff** | This Saturday closes; new donors are offered the next two weeks. Tap **Ask drivers to confirm**. Each driver replies YES or NO; a NO frees the spot. The **Confirmed** column is red until 2 drivers say YES. If short, tap **Text backups**: the first backup to reply YES joins and the others are told it's covered. | `/admin` → Upcoming pickup runs |
+| **Friday evening** | Tap **Send reminders**. Donors can reply SKIP to move to next week. Open the route sheet, tap **Copy driver link** and text it to both drivers. | `/admin` → Send reminders, Route sheet |
+| **Saturday** | Drivers open the link (it works until 11:59pm that night and shows only their run). Per stop: **On my way** (hand-off stops), **Picked up**, **Not found** (the donor can reply 1 for next week or 2 to drop off), or **Can't take** (wet, stained, broken, not as described; the donor gets a kind text). At the hub they tap **Unloaded at hub**. | `/driver/:runId/:token` |
+| **Sunday–Monday** | Sort and check everything at the hub. Decline anything that didn't survive the trip (the donor is told kindly). Review the numbers and post the drive's progress. | `/admin/deliveries`, `/admin` stats |
+| **Tuesday–Thursday** | Deliver to each nonprofit during its receiving hours. Print the delivery list, tap **Out for delivery**, get the signature, then tap **Delivered (all)**: every donor gets their thank-you text. | `/admin/deliveries` |
+
+**SoHo (Wednesday pickups) runs the same steps three days earlier:** Monday 8pm cutoff and driver confirmations, Tuesday reminders, Wednesday pickups to the hub, Thursday–Friday sort and check, and deliveries in each nonprofit's next receiving hours. SoHo business stops are always hand-offs, so drivers text before arriving.
+
+**Drop-off donors** who go quiet get one reminder with the address and hours after 2 days. After 7 days with no DONE, the pledge is released (the need reopens) and they get one "no worries" text. The dashboard's **Drop-offs expected this week** table shows what each nonprofit should see walk in.
+
+**Big items:** large furniture isn't picked up while a zone's `pickup_allows_large` is false; donors are offered drop-off with a one-line reason.
 
 ## Before launch: checklist for each zone
 
@@ -63,7 +72,7 @@ This playbook covers the people side of the pilot. The app supports each step, a
 ## Rules for nonprofits (these protect the partnerships)
 1. **Only send items they asked for.** Every match is tied to a posted need, except items routed to the general reuse partner.
 2. **They can always decline.** Use the "Declined" button, which releases the pledge and tells the donor kindly.
-3. **One batched delivery per run**, during their drop-off hours.
+3. **One batched delivery a week**, during their receiving hours, with a printed list they sign.
 4. **Pause needs that are filled**, the same day.
 
 ## What to measure (dashboard stats and CSV export)
@@ -74,7 +83,7 @@ This playbook covers the people side of the pilot. The app supports each step, a
 - **Waitlist zip codes.** These show where to expand next.
 
 ## After the pilot
-- Automate the Tuesday announcement and Friday reminders on a schedule.
+- Automate the Tuesday announcement, Thursday driver confirmations and Friday reminders on a schedule.
 - Give each nonprofit its own login for updating needs and accepting deliveries.
 - Store photos so drivers and nonprofits can see items before pickup.
 - Move data from the JSON file to Postgres or Airtable.
