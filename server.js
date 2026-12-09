@@ -4,15 +4,17 @@ import express from "express";
 import multer from "multer";
 import { Store, normalizeZip, zoneForZip } from "./src/store.js";
 import { seed } from "./src/seed.js";
-import { handleInbound, markDelivered, markDeclined, nextRun } from "./src/flow.js";
+import { handleInbound, markDelivered, markDeclined, nextRun, adminResolveInquiry } from "./src/flow.js";
 import { classify, aiEnabled } from "./src/classify.js";
-import { matchItem, driveProgress } from "./src/match.js";
+import { matchItem, driveProgress, inquiryEmail } from "./src/match.js";
 import { CATEGORIES } from "./src/categories.js";
 import { sendSms, fetchTwilioMedia, validTwilioRequest, twiml, twilioEnabled } from "./src/sms.js";
 import * as views from "./src/views.js";
 
 export function createApp(store = new Store()) {
   if (!store.all("zones").length) seed(store);
+  // Older data files stored the nonprofit email as `contact`.
+  for (const np of store.all("nonprofits")) if (!np.email && np.contact?.includes("@")) np.email = np.contact;
 
   const app = express();
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
@@ -50,22 +52,36 @@ export function createApp(store = new Store()) {
     const run = delivery === "pickup" ? nextRun(store, zone) : null;
     const lines = [];
     const dropoffs = new Map();
+    const asks = [];
     for (const it of result.items.slice(0, 3)) {
       const item = { ...it, condition: condition || it.condition || "good" };
       const m = matchItem(store, item, zone.id);
       const ok = m.type === "need" || m.type === "general";
+      const ask = m.type === "ask";
       const row = store.insert("items", {
         donor_id: donor.id, zone_id: zone.id, name: item.name, category: item.category, category_label: CATEGORIES[item.category],
         quantity: item.quantity, condition: item.condition, sizes: item.sizes, restricted: item.restricted, donor_note: description || null,
         classified_by: result.source, match_type: m.type, need_id: m.need?.id || null, nonprofit_id: m.nonprofit?.id || null,
-        status: ok ? (run ? "pickup_scheduled" : "dropoff_pledged") : "info_only", run_id: ok && run ? run.id : null,
+        status: ok ? (run ? "pickup_scheduled" : "dropoff_pledged") : ask ? "inquiry" : "info_only", run_id: ok && run ? run.id : null,
       }, "itm");
       if (ok && m.need) store.update("needs", m.need.id, { qty_pledged: m.need.qty_pledged + (row.quantity || 1) });
       if (ok && !run) dropoffs.set(m.nonprofit.id, m.nonprofit);
       lines.push(`${item.quantity > 1 ? `${item.quantity} × ` : ""}${item.name}: ${m.message}`);
+      if (ask) asks.push(row);
     }
     const anyOk = store.filter("items", (i) => i.donor_id === donor.id && i.run_id === run?.id).length > 0;
-    res.send(views.giveResult({ lines, delivery, run: anyOk ? run : null, zone, dropoffs: [...dropoffs.values()] }));
+    res.send(views.giveResult({ lines, delivery, run: anyOk ? run : null, zone, dropoffs: [...dropoffs.values()], asks }));
+  });
+
+  // Email-draft page linked from the "ask them first" text (item ids are unguessable).
+  app.get("/ask/:id", (req, res) => {
+    const item = store.get("items", req.params.id);
+    if (!item || !item.need_id) return res.status(404).send(views.layout("Not found", "<h1>Link expired</h1>"));
+    const need = store.get("needs", item.need_id);
+    const nonprofit = store.get("nonprofits", item.nonprofit_id);
+    const zone = store.get("zones", item.zone_id);
+    const email = inquiryEmail({ item, need, nonprofit, zoneName: zone?.name });
+    res.send(views.askPage({ item, nonprofit, email, smsNumber }));
   });
 
   app.get("/volunteer", (req, res) => res.send(views.volunteerPage({ zones: store.all("zones"), runs: upcomingRuns(), done: req.query.done })));
@@ -143,9 +159,14 @@ export function createApp(store = new Store()) {
     if (note) await sendSms(store, note.phone, note.text, { kind: "declined" });
     res.redirect(req.get("Referer") || "/admin");
   });
+  admin.post("/items/:id/inquiry/:answer", async (req, res) => {
+    const note = adminResolveInquiry(store, req.params.id, req.params.answer === "yes");
+    if (note) await sendSms(store, note.phone, note.text, { kind: "inquiry_result" });
+    res.redirect(req.get("Referer") || "/admin");
+  });
   admin.post("/needs", (req, res) => {
-    const { nonprofit_id, title, category, qty_needed, min_condition, deadline, drive } = req.body;
-    store.insert("needs", { nonprofit_id, title, category, qty_needed: Number(qty_needed) || 1, min_condition, deadline: deadline || null, drive: drive || null, qty_received: 0, qty_pledged: 0, active: true }, "need");
+    const { nonprofit_id, title, category, qty_needed, min_condition, deadline, drive, accepts = "" } = req.body;
+    store.insert("needs", { nonprofit_id, title, category, accepts: accepts.split(",").map((x) => x.trim()).filter(Boolean), qty_needed: Number(qty_needed) || 1, min_condition, deadline: deadline || null, drive: drive || null, qty_received: 0, qty_pledged: 0, active: true }, "need");
     res.redirect("/admin");
   });
   admin.post("/needs/:id/toggle", (req, res) => {

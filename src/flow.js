@@ -7,7 +7,7 @@
 //        └──────────────── any new photo/text starts another item ◀─────── done ◀──────────┘
 import { Store, normalizeZip, zoneForZip } from "./store.js";
 import { classify } from "./classify.js";
-import { matchItem } from "./match.js";
+import { matchItem, inquiryEmail } from "./match.js";
 import { nextWeekday } from "./seed.js";
 import { CATEGORIES } from "./categories.js";
 
@@ -80,6 +80,13 @@ async function route(store, convo, donor, body, cmd, images) {
   if (cmd === "NEW" || cmd === "RESTART") {
     setState(store, convo, donor.zone_id ? "awaiting_item" : "start", { draft: null, pending_text: null });
     return donor.zone_id ? "Fresh start! Send a photo (or a quick description) of what you'd like to give." : "Fresh start! What's your zip code?";
+  }
+
+  // Replies about items we asked a nonprofit about ("close" matches)
+  const inquiries = store.filter("items", (i) => i.donor_id === donor.id && i.status === "inquiry");
+  if (inquiries.length && !["awaiting_followup", "awaiting_address"].includes(convo.state)) {
+    if (/^(yes|y|yep|yeah|they said yes)\b/i.test(body)) return confirmInquiries(store, convo, donor, inquiries);
+    if (/^(other|no|nope|they said no)\b/i.test(body)) return rerouteInquiries(store, convo, donor, inquiries);
   }
 
   const hasItemContent = images.length > 0 || (body && !normalizeZip(body) && !/^(hi|hello|hey|yes|no|ok|thanks?|thank you)\W*$/i.test(body));
@@ -200,10 +207,11 @@ export function applyAnswer(items, answer) {
 function presentMatches(store, convo, donor, zone, items, sourceText, { append = false, source } = {}) {
   const prev = append ? (convo.draft?.matched_item_ids || []) : [];
   const created = [];
+  const asked = [];
   const lines = [];
   for (const it of items) {
     const m = matchItem(store, it, zone.id);
-    const status = m.type === "need" || m.type === "general" ? "matched" : "info_only";
+    const status = m.type === "need" || m.type === "general" ? "matched" : m.type === "ask" ? "inquiry" : "info_only";
     const row = store.insert("items", {
       donor_id: donor.id,
       zone_id: zone.id,
@@ -223,19 +231,83 @@ function presentMatches(store, convo, donor, zone, items, sourceText, { append =
       run_id: null,
     }, "itm");
     if (status === "matched") created.push(row.id);
+    if (status === "inquiry") asked.push({ row, m });
     const qty = it.quantity > 1 ? `${it.quantity} × ` : "";
-    lines.push(`• ${qty}${it.name}: ${m.type === "need" ? `✅ ${m.message}` : m.type === "general" ? `👍 ${m.message}` : m.message}`);
+    const icon = { need: "✅ ", general: "👍 ", ask: "🤔 " }[m.type] || "";
+    lines.push(`• ${qty}${it.name}: ${icon}${m.message}`);
   }
+  for (const { row, m } of asked) lines.push(inquiryText(row, m.nonprofit, store));
 
   const matchedIds = [...prev, ...created];
   if (!matchedIds.length) {
     setState(store, convo, "awaiting_item", { draft: null });
+    if (asked.length) return lines.join("\n");
     return `${lines.join("\n")}\n\nThanks for checking before tossing it! Send a photo anytime you have something else to give.`;
   }
   setState(store, convo, "awaiting_delivery", { draft: { matched_item_ids: matchedIds } });
-  const pickupLabel = { stoop: "stoop pickup", doorman: "doorman pickup", business: "pickup" }[zone.pickup_model] || "pickup";
-  return `${lines.join("\n")}\n\nHow should it get there?\n1 = Volunteer ${pickupLabel} ${zone.pickup_window}\n2 = I'll drop it off myself`;
+  return `${lines.join("\n")}\n\n${deliveryPrompt(zone)}`;
 }
+
+function deliveryPrompt(zone) {
+  const pickupLabel = { stoop: "stoop pickup", doorman: "doorman pickup", business: "pickup" }[zone.pickup_model] || "pickup";
+  return `How should it get there?\n1 = Volunteer ${pickupLabel} ${zone.pickup_window}\n2 = I'll drop it off myself`;
+}
+
+export function publicUrl() {
+  return (process.env.PUBLIC_URL || `http://localhost:${process.env.PORT || 3000}`).replace(/\/$/, "");
+}
+
+/** The "ask them first" block: contact info + link to a pre-written email draft. */
+function inquiryText(item, nonprofit, store) {
+  const general = store.find("nonprofits", (n) => n.accepts_general);
+  const contact = [nonprofit.phone && `📞 ${nonprofit.phone}`, nonprofit.email && `✉️ ${nonprofit.email}`].filter(Boolean).join("\n");
+  return [
+    "",
+    "Ask them first:",
+    contact,
+    `We wrote the email for you: ${publicUrl()}/ask/${item.id}`,
+    "",
+    `When they say yes, reply YES and we'll set up pickup or drop-off.${general ? ` Or reply OTHER to send it to ${general.name} instead.` : ""}`,
+  ].filter((l) => l !== null && l !== undefined).join("\n");
+}
+
+/** Donor (or coordinator) heard back "yes": the inquiry items become real matches. */
+export function confirmInquiries(store, convo, donor, items) {
+  for (const it of items) store.update("items", it.id, { status: "matched", match_type: "need", confirmed_by_nonprofit: true });
+  const ids = items.map((i) => i.id);
+  const prior = convo.state === "awaiting_delivery" ? convo.draft?.matched_item_ids || [] : [];
+  setState(store, convo, "awaiting_delivery", { draft: { matched_item_ids: [...prior, ...ids] } });
+  const np = store.get("nonprofits", items[0].nonprofit_id);
+  const names = items.map((i) => i.name).join(", ");
+  return `Great news — ${np?.name || "they"} will take your ${names}! 🎉\n\n${deliveryPrompt(store.get("zones", donor.zone_id))}`;
+}
+
+/** Nonprofit said no (or donor doesn't want to wait): send to the general reuse partner. */
+export function rerouteInquiries(store, convo, donor, items) {
+  const general = store.find("nonprofits", (n) => n.accepts_general);
+  if (!general) {
+    for (const it of items) store.update("items", it.id, { status: "info_only", match_type: "recycle" });
+    setState(store, convo, "awaiting_item", { draft: null });
+    return "Thanks for checking! None of our partners can take it right now — try your local Buy Nothing group. Send a photo anytime you have something else to give.";
+  }
+  for (const it of items) store.update("items", it.id, { status: "matched", match_type: "general", need_id: null, nonprofit_id: general.id });
+  const ids = items.map((i) => i.id);
+  const prior = convo.state === "awaiting_delivery" ? convo.draft?.matched_item_ids || [] : [];
+  setState(store, convo, "awaiting_delivery", { draft: { matched_item_ids: [...prior, ...ids] } });
+  return `No problem — ${general.name} can put your ${items.map((i) => i.name).join(", ")} to use. 👍\n\n${deliveryPrompt(store.get("zones", donor.zone_id))}`;
+}
+
+/** Admin-side helpers: same transitions, driven from the coordinator dashboard. */
+export function adminResolveInquiry(store, itemId, accepted) {
+  const item = store.get("items", itemId);
+  if (!item || item.status !== "inquiry") return null;
+  const donor = store.get("donors", item.donor_id);
+  const convo = getConversation(store, donor.phone);
+  const text = accepted ? confirmInquiries(store, convo, donor, [item]) : rerouteInquiries(store, convo, donor, [item]);
+  return { phone: donor.phone, text };
+}
+
+export { inquiryEmail };
 
 function schedulePickup(store, convo, donor, zone) {
   const run = nextRun(store, zone);

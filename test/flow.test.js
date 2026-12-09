@@ -123,3 +123,57 @@ test("keyword classifier recognizes common items", () => {
   assert.equal(keywordClassify("set of pots and pans").items[0].category, "housewares");
   assert.equal(keywordClassify("crib").items[0].restricted, "crib");
 });
+
+test("close match (pillow vs sheets/towels/blankets) asks the nonprofit first", async () => {
+  const p = "+19175550008";
+  await say(p, "10012");
+  let r = await say(p, "pillow in good condition");
+  assert.match(r, /Not on anyone's list/);
+  assert.match(r, /555-0142/, "shares phone");
+  assert.match(r, /donations@example\.org/, "shares email");
+  assert.match(r, /\/ask\/itm_/, "links to the email draft");
+  const item = store.find("items", (i) => i.status === "inquiry");
+  assert.ok(item);
+
+  r = await say(p, "yes");
+  assert.match(r, /will take your pillow/);
+  assert.match(r, /1 = Volunteer/);
+  r = await say(p, "2");
+  assert.match(r, /Example St/);
+  assert.equal(store.get("items", item.id).status, "dropoff_pledged");
+});
+
+test("OTHER reroutes a close match to the general reuse partner", async () => {
+  const p = "+19175550009";
+  await say(p, "11215");
+  await say(p, "pillow, like new");
+  const r = await say(p, "other");
+  assert.match(r, /Citywide Thrift/);
+  assert.equal(store.find("items", (i) => i.donor_id && i.name === "pillow").match_type, "general");
+});
+
+test("exact match still goes straight through", () => {
+  const m = matchItem(store, { name: "towels", category: "linens_bedding", condition: "good", quantity: 3 }, "zone_bk");
+  assert.equal(m.type, "need");
+});
+
+test("coordinator can resolve an inquiry from the dashboard", async () => {
+  const { adminResolveInquiry } = await import("../src/flow.js");
+  const p = "+19175550010";
+  await say(p, "10024");
+  await say(p, "pillow good");
+  const item = store.find("items", (i) => i.status === "inquiry");
+  const note = adminResolveInquiry(store, item.id, true);
+  assert.match(note.text, /will take/);
+  assert.equal(store.get("items", item.id).status, "matched");
+});
+
+test("inquiry email draft mentions the item and the need", async () => {
+  const { inquiryEmail } = await import("../src/match.js");
+  const need = store.find("needs", (n) => n.title.startsWith("Sheets"));
+  const np = store.get("nonprofits", need.nonprofit_id);
+  const e = inquiryEmail({ item: { name: "pillow", quantity: 2, condition: "like_new" }, need, nonprofit: np, zoneName: "SoHo" });
+  assert.match(e.subject, /2 pillow/);
+  assert.match(e.body, /sheets, towels, blankets/);
+  assert.match(e.mailto, /^mailto:donations@example\.org\?subject=/);
+});

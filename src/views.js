@@ -1,7 +1,7 @@
 // Server-rendered HTML (no build step). Every page is a plain function.
 import { CATEGORIES, CONDITIONS } from "./categories.js";
 import { BRAND } from "./flow.js";
-import { remaining } from "./match.js";
+import { remaining, inquiryEmail } from "./match.js";
 
 export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -82,13 +82,14 @@ export function giveForm({ zones, error }) {
   );
 }
 
-export function giveResult({ lines, delivery, run, zone, dropoffs }) {
+export function giveResult({ lines, delivery, run, zone, dropoffs, asks = [] }) {
   return layout(
     "Thank you",
     `<h1>Thank you, neighbor! 💛</h1>
     <ul class="results">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
     ${delivery === "pickup" && run ? `<div class="card"><h3>You're on the ${fmtDate(run.date)} pickup</h3><p>${esc(run.window)}</p><p>${esc(zone.pickup_instructions)}</p></div>` : ""}
     ${dropoffs?.length ? `<div class="card"><h3>Where to drop it off</h3>${dropoffs.map((np) => `<p><strong>${esc(np.name)}</strong><br>${esc(np.address)}<br>Hours: ${esc(np.dropoff_hours)}</p>`).join("")}</div>` : ""}
+    ${asks.map((a) => `<div class="card"><h3>Ask first: ${esc(a.name)}</h3><p>It's close to what the nonprofit is collecting, but not on their list. We wrote an email you can send to check.</p><p><a class="btn" href="/ask/${a.id}">See contact info &amp; email draft</a></p></div>`).join("")}
     <p><a class="btn" href="/give">Give something else</a></p>`,
   );
 }
@@ -144,6 +145,7 @@ const STATUS_LABEL = {
   delivered: "Delivered",
   declined: "Declined",
   info_only: "Not accepted / recycle",
+  inquiry: "Waiting on nonprofit",
 };
 
 export function adminPage({ store, drives, aiOn, twilioOn }) {
@@ -202,7 +204,7 @@ export function adminPage({ store, drives, aiOn, twilioOn }) {
         <td>${i.quantity > 1 ? `${i.quantity} × ` : ""}${esc(i.name)}<br><span class="small muted">${esc(CATEGORIES[i.category] || i.category)}${i.condition ? ` · ${esc(i.condition)}` : ""}${i.sizes ? ` · ${esc(i.sizes)}` : ""}${i.restricted ? ` · ⛔ ${esc(i.restricted)}` : ""}</span></td>
         <td class="small">${esc(zoneName(i.zone_id))}</td><td class="small">${esc(npName(i.nonprofit_id))}</td>
         <td class="small">${esc(STATUS_LABEL[i.status] || i.status)}</td>
-        <td class="actions">${["pickup_scheduled", "dropoff_pledged", "picked_up", "matched"].includes(i.status) ? `<form method="post" action="/admin/items/${i.id}/delivered"><button>Delivered ✓</button></form><form method="post" action="/admin/items/${i.id}/declined"><button>Declined</button></form>` : ""}</td></tr>`,
+        <td class="actions">${i.status === "inquiry" ? inquiryActions(store, i) : ""}${["pickup_scheduled", "dropoff_pledged", "picked_up", "matched"].includes(i.status) ? `<form method="post" action="/admin/items/${i.id}/delivered"><button>Delivered ✓</button></form><form method="post" action="/admin/items/${i.id}/declined"><button>Declined</button></form>` : ""}</td></tr>`,
       )
       .join("") || '<tr><td colspan="6" class="muted">Nothing yet — try the SMS simulator.</td></tr>'}</tbody></table>
 
@@ -225,6 +227,7 @@ export function adminPage({ store, drives, aiOn, twilioOn }) {
       <label>Quantity <input name="qty_needed" type="number" min="1" value="20"></label>
       <label>Minimum condition <select name="min_condition">${CONDITIONS.map((c) => `<option ${c === "good" ? "selected" : ""}>${c}</option>`).join("")}</select></label>
       <label>Deadline <input name="deadline" type="date"></label>
+      <label>Accepted items <span class="muted">(comma-separated, e.g. "boots, snow boots, rain boots" — anything else in the category becomes an "ask first")</span><input name="accepts"></label>
       <label>Drive name <span class="muted">(optional — groups needs into a public drive with a progress bar)</span><input name="drive"></label>
       <button class="btn">Add need</button>
     </form></details>
@@ -270,6 +273,32 @@ export function routeSheet({ store, run }) {
       )
       .join("")}</ol>
     <h2>Deliver to</h2>
-    ${destinations.map((d) => `<p><strong>${esc(d.name)}</strong> — ${esc(d.address)} · ${esc(d.dropoff_hours)} · ${esc(d.contact)}</p>`).join("")}`,
+    ${destinations.map((d) => `<p><strong>${esc(d.name)}</strong> — ${esc(d.address)} · ${esc(d.dropoff_hours)} · ${esc(d.phone || "")} ${esc(d.email || d.contact || "")}</p>`).join("")}`,
+  );
+}
+
+function inquiryActions(store, item) {
+  const need = store.get("needs", item.need_id);
+  const nonprofit = store.get("nonprofits", item.nonprofit_id);
+  const zone = store.get("zones", item.zone_id);
+  const email = need && nonprofit ? inquiryEmail({ item, need, nonprofit, zoneName: zone?.name, from: "coordinator" }) : null;
+  return `${email?.mailto ? `<a href="${esc(email.mailto)}">Email them</a> ` : ""}${nonprofit?.phone ? `<span class="small">${esc(nonprofit.phone)}</span> ` : ""}
+    <form method="post" action="/admin/items/${item.id}/inquiry/yes"><button title="Texts the donor pickup/drop-off options">They said yes</button></form><form method="post" action="/admin/items/${item.id}/inquiry/no"><button title="Sends it to the general reuse partner and tells the donor">They said no</button></form>`;
+}
+
+export function askPage({ item, nonprofit, email, smsNumber }) {
+  return layout(
+    "Ask first",
+    `<h1>Ask ${esc(nonprofit.name)} first</h1>
+    <p class="lead">Your <strong>${esc(item.name)}</strong> is close to what they're collecting, but it isn't on their list yet. A quick email or call will tell you whether they can use it.</p>
+    <div class="card">
+      ${nonprofit.phone ? `<p>📞 <a href="tel:${esc(nonprofit.phone.replace(/[^\d+]/g, ""))}">${esc(nonprofit.phone)}</a></p>` : ""}
+      ${nonprofit.email ? `<p>✉️ <a href="mailto:${esc(nonprofit.email)}">${esc(nonprofit.email)}</a></p>` : ""}
+      ${nonprofit.dropoff_hours ? `<p class="small muted">Donation hours: ${esc(nonprofit.dropoff_hours)}</p>` : ""}
+    </div>
+    <h2>Email draft</h2>
+    <div class="card"><p><strong>Subject:</strong> ${esc(email.subject)}</p><pre class="draft" id="draft">${esc(email.body)}</pre></div>
+    <p>${email.mailto ? `<a class="btn" href="${esc(email.mailto)}">Open in my email app</a> ` : ""}<button type="button" onclick="navigator.clipboard.writeText(document.getElementById('draft').innerText).then(()=>this.textContent='Copied!')">Copy text</button></p>
+    <p>When they reply, text <strong>YES</strong>${smsNumber ? ` to ${esc(smsNumber)}` : ""} and we'll set up pickup or drop-off. If they can't use it, text <strong>OTHER</strong> and we'll find it another home.</p>`,
   );
 }

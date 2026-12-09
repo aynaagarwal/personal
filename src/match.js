@@ -14,8 +14,45 @@ export function remaining(need) {
   return Math.max(0, need.qty_needed - need.qty_received - need.qty_pledged);
 }
 
+// --- Exact vs. close fit -------------------------------------------------
+// A need lists the item words it covers (`accepts`, or the words in its title).
+// An item is an EXACT fit when its name contains one of them; otherwise a
+// same-category need is only a CLOSE fit, and we ask the nonprofit first.
+
+const STOP = new Set(["and", "or", "the", "a", "an", "of", "for", "with", "all", "sizes", "size", "kids", "kid", "adult", "new", "like", "clean", "good", "set", "pair", "pairs", "bag", "box", "lot", "some", "old", "used", "work", "items", "stuff", "things"]);
+
+export function stem(word) {
+  const w = word.toLowerCase().replace(/[^a-z]/g, "");
+  if (w.length > 4 && w.endsWith("ies")) return w.slice(0, -3) + "y";
+  if (w.length > 4 && /(ches|shes|xes|sses)$/.test(w)) return w.slice(0, -2);
+  if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) return w.slice(0, -1);
+  return w;
+}
+
+function words(text) {
+  return String(text || "").split(/[^a-zA-Z]+/).map(stem).filter((w) => w.length > 2 && !STOP.has(w));
+}
+
+/** Item words a need covers: its explicit `accepts` list, else its title. */
+export function needWords(need) {
+  const src = Array.isArray(need.accepts) && need.accepts.length ? need.accepts.join(" ") : need.title;
+  return new Set(words(src));
+}
+
+/** Does this item's name match something the need explicitly lists? */
+export function isExactFit(item, need) {
+  const covered = needWords(need);
+  return words(item.name).some((w) => covered.has(w));
+}
+
+/** Short "they're collecting X" phrase for messages. */
+export function needSummary(need) {
+  return (Array.isArray(need.accepts) && need.accepts.length ? need.accepts.slice(0, 4).join(", ") : need.title).replace(/\s*\([^)]*\)/g, "").toLowerCase();
+}
+
 /**
- * @returns {{type: 'need'|'general'|'recycle'|'restricted', need?, nonprofit?, message: string}}
+ * @returns {{type: 'need'|'ask'|'general'|'recycle'|'restricted', need?, nonprofit?, message: string}}
+ *   'ask' = right category but not on the nonprofit's list: check with them first.
  */
 export function matchItem(store, item, zoneId, today = new Date().toISOString().slice(0, 10)) {
   if (item.restricted) {
@@ -28,18 +65,26 @@ export function matchItem(store, item, zoneId, today = new Date().toISOString().
     .map((n) => {
       const np = store.get("nonprofits", n.nonprofit_id);
       let score = 0;
+      const exact = isExactFit(item, n);
+      if (exact) score += 100; // an item on the list beats any close match
       if (np?.zone_id === zoneId) score += 10; // same neighborhood first
       if (n.drive) score += 3; // active drives get priority
       const daysLeft = n.deadline ? (Date.parse(n.deadline) - Date.parse(today)) / 864e5 : 90;
       score += Math.max(0, 3 - daysLeft / 10); // urgent needs float up
       score += Math.min(2, remaining(n) / n.qty_needed * 2); // least-filled needs float up
-      return { need: n, nonprofit: np, score };
+      return { need: n, nonprofit: np, score, exact };
     })
     .sort((a, b) => b.score - a.score);
 
   if (candidates.length) {
-    const { need, nonprofit } = candidates[0];
-    return { type: "need", need, nonprofit, message: `${nonprofit.name} needs this: "${need.title}"` };
+    const { need, nonprofit, exact } = candidates[0];
+    if (exact) return { type: "need", need, nonprofit, message: `${nonprofit.name} needs this: "${need.title}"` };
+    return {
+      type: "ask",
+      need,
+      nonprofit,
+      message: `Not on anyone's list yet, but ${nonprofit.name} is collecting ${needSummary(need)} and might take it.`,
+    };
   }
 
   if (item.condition !== "worn") {
@@ -69,4 +114,32 @@ export function driveProgress(store) {
     d.nonprofits.add(store.get("nonprofits", n.nonprofit_id)?.name);
   }
   return Object.values(drives).map((d) => ({ ...d, nonprofits: [...d.nonprofits] }));
+}
+
+/**
+ * A ready-to-send email asking a nonprofit whether they'll take an item that's
+ * close to, but not on, their needs list. Returns subject/body plus a mailto: link
+ * (tappable from an SMS or a web page, opens a pre-filled draft).
+ */
+export function inquiryEmail({ item, need, nonprofit, zoneName, from = "donor" }) {
+  const qty = item.quantity > 1 ? `${item.quantity} ` : "a ";
+  const cond = item.condition ? ` (${String(item.condition).replace("_", " ")} condition)` : "";
+  const subject = `Would you accept ${qty}${item.name}?`;
+  const intro =
+    from === "coordinator"
+      ? `I coordinate neighborhood donation pickups${zoneName ? ` in ${zoneName}` : ""}. A neighbor has offered ${qty}${item.name}${cond}.`
+      : `I'm a neighbor${zoneName ? ` in ${zoneName}` : ""} with ${qty}${item.name}${cond} I'd like to donate.`;
+  const body = [
+    "Hi,",
+    "",
+    `${intro} I saw you're collecting ${needSummary(need)}. Would you be able to use this too?`,
+    "",
+    "If so, it can be dropped off during your donation hours or brought by a volunteer on our next neighborhood pickup.",
+    "",
+    "Thank you!",
+  ].join("\n");
+  const mailto = nonprofit?.email
+    ? `mailto:${nonprofit.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+    : null;
+  return { subject, body, mailto };
 }

@@ -40,10 +40,11 @@ Bot:   Your kids winter coats just arrived at Brooklyn Family Shelter. 💛 The 
 How the flow is designed:
 - **A photo and a zip code are enough to start.** Anything sent before the zip is remembered, so donors never have to resend it.
 - **The bot asks at most one follow-up question**, and only when the answer changes where the item can go (condition, kids' size, whether it works).
+- **Exact matches go straight through; close matches are checked first.** If an item is in the right category but isn't on the nonprofit's list (a pillow, when they asked for sheets, towels and blankets), the donor gets the nonprofit's phone, email and a link to a pre-written email (`/ask/:id`). The donor replies YES once the nonprofit agrees, or OTHER to send the item to the general reuse partner. A coordinator can do the same from the dashboard with "They said yes" / "They said no". Each need has an `accepts` list of item words that defines an exact match.
 - **Items are matched to needs first.** Open needs in the same zone come first, then drives, then urgent and least-filled needs. A general reuse partner is the fallback. Worn textiles go to textile recycling.
 - **Items partners won't take get a useful answer**: car seats, cribs, mattresses, large appliances and hazardous waste each get a specific reason and a better place to take them.
 - **Zip codes outside the pilot** go on a waitlist, which shows you where to expand next.
-- Keywords: `NEW` starts over, `DONE` confirms a drop-off, `HELP`, `STOP`.
+- Keywords: `NEW` starts over, `DONE` confirms a drop-off, `YES` / `OTHER` answer a close match, `HELP`, `STOP`.
 
 ## Run it
 
