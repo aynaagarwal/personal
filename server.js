@@ -3,7 +3,8 @@ import { pathToFileURL } from "node:url";
 import express from "express";
 import multer from "multer";
 import { Store, normalizeZip, zoneForZip } from "./src/store.js";
-import { seed } from "./src/seed.js";
+import { seed, EXAMPLE_NONPROFITS } from "./src/seed.js";
+import { DROPOFF_SITES } from "./src/dropoff_sites.js";
 import { handleInbound, markDelivered, markDeclined, nextRun, adminResolveInquiry } from "./src/flow.js";
 import { classify, aiEnabled } from "./src/classify.js";
 import { matchItem, driveProgress, inquiryEmail } from "./src/match.js";
@@ -15,6 +16,12 @@ export function createApp(store = new Store()) {
   if (!store.all("zones").length) seed(store);
   // Older data files stored the nonprofit email as `contact`.
   for (const np of store.all("nonprofits")) if (!np.email && np.contact?.includes("@")) np.email = np.contact;
+  // Older data files predate the mission ("about") and "how it's used" text.
+  const known = Object.fromEntries([...DROPOFF_SITES, ...EXAMPLE_NONPROFITS].map((n) => [n.id, n]));
+  for (const np of store.all("nonprofits")) {
+    if (np.about === undefined && known[np.id]) Object.assign(np, { about: known[np.id].about, use: known[np.id].use });
+  }
+  store.save();
 
   const app = express();
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
@@ -53,9 +60,10 @@ export function createApp(store = new Store()) {
     const lines = [];
     const dropoffs = new Map();
     const asks = [];
+    const orgs = new Map();
     for (const it of result.items.slice(0, 3)) {
       const item = { ...it, condition: condition || it.condition || "good" };
-      const m = matchItem(store, item, zone.id);
+      const m = matchItem(store, { ...item, donor_note: description }, zone.id);
       const ok = m.type === "need" || m.type === "general";
       const ask = m.type === "ask";
       const row = store.insert("items", {
@@ -66,11 +74,12 @@ export function createApp(store = new Store()) {
       }, "itm");
       if (ok && m.need) store.update("needs", m.need.id, { qty_pledged: m.need.qty_pledged + (row.quantity || 1) });
       if (ok && !run) dropoffs.set(m.nonprofit.id, m.nonprofit);
+      if (m.nonprofit && m.type !== "restricted") orgs.set(m.nonprofit.id, m.nonprofit);
       lines.push(`${item.quantity > 1 ? `${item.quantity} × ` : ""}${item.name}: ${m.message}`);
       if (ask) asks.push(row);
     }
     const anyOk = store.filter("items", (i) => i.donor_id === donor.id && i.run_id === run?.id).length > 0;
-    res.send(views.giveResult({ lines, delivery, run: anyOk ? run : null, zone, dropoffs: [...dropoffs.values()], asks }));
+    res.send(views.giveResult({ lines, delivery, run: anyOk ? run : null, zone, dropoffs: [...dropoffs.values()], asks, orgs: [...orgs.values()] }));
   });
 
   // Email-draft page linked from the "ask them first" text (item ids are unguessable).

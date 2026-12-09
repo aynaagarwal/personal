@@ -19,6 +19,65 @@ function daysFromNow(n) {
   return d.toISOString().slice(0, 10);
 }
 
+// --- Example nonprofits (REPLACE WITH REAL PARTNERS) --------------------
+export const EXAMPLE_NONPROFITS = [
+  {
+    id: "np_family_shelter",
+    name: "Example: Brooklyn Family Shelter",
+    about: "Example: houses families with children while they find a permanent home.",
+    use: "Items go straight to kids and parents living at the shelter.",
+    zone_id: "zone_bk",
+    address: "123 Example Ave, Brooklyn, NY 11217",
+    dropoff_hours: "Mon–Fri 10am–4pm",
+    email: "intake@example.org",
+    phone: "(718) 555-0101",
+  },
+  {
+    id: "np_refugee",
+    name: "Example: Newcomer Family Resettlement Office",
+    about: "Example: helps newly arrived refugee and immigrant families settle in Brooklyn.",
+    use: "Items go into Welcome Home Kits for families moving into their first apartment here.",
+    zone_id: "zone_bk",
+    address: "456 Example St, Brooklyn, NY 11238",
+    dropoff_hours: "Tue & Thu 11am–5pm",
+    email: "donations@example.org",
+    phone: "(718) 555-0142",
+  },
+  {
+    id: "np_uws_pantry",
+    name: "Example: West Side Community Pantry & Closet",
+    about: "Example: a neighborhood pantry and clothing closet on the Upper West Side.",
+    use: "Neighbors in need pick out what they need for free during pantry hours.",
+    zone_id: "zone_uws",
+    address: "789 Example Blvd, New York, NY 10025",
+    dropoff_hours: "Sat 9am–1pm, Wed 3–7pm",
+    email: "closet@example.org",
+    phone: "(212) 555-0177",
+  },
+  {
+    id: "np_workforce",
+    name: "Example: Career Closet (interview attire)",
+    about: "Example: helps job seekers with interview clothing and coaching.",
+    use: "Clothes go to job seekers heading to interviews.",
+    zone_id: "zone_soho",
+    address: "10 Example Pl, New York, NY 10013",
+    dropoff_hours: "Mon–Fri 9am–5pm",
+    email: "suits@example.org",
+    phone: "(212) 555-0123",
+  },
+  {
+    id: "np_furniture",
+    name: "Example: Furniture Bank (families leaving shelter)",
+    about: "Example: furnishes apartments for families leaving shelter.",
+    use: "Furniture goes into the new homes of families moving out of shelter.",
+    zone_id: "zone_soho",
+    address: "200 Example Way, New York, NY 10012",
+    dropoff_hours: "By appointment",
+    email: "furniture@example.org",
+    phone: "(212) 555-0168",
+  },
+];
+
 export function seed(store) {
   store.reset();
 
@@ -57,55 +116,7 @@ export function seed(store) {
   ];
   zones.forEach((z) => store.insert("zones", z));
 
-  // --- Example nonprofits (REPLACE WITH REAL PARTNERS) --------------------
-  const nps = [
-    {
-      id: "np_family_shelter",
-      name: "Example: Brooklyn Family Shelter",
-      zone_id: "zone_bk",
-      address: "123 Example Ave, Brooklyn, NY 11217",
-      dropoff_hours: "Mon–Fri 10am–4pm",
-      email: "intake@example.org",
-      phone: "(718) 555-0101",
-    },
-    {
-      id: "np_refugee",
-      name: "Example: Newcomer Family Resettlement Office",
-      zone_id: "zone_bk",
-      address: "456 Example St, Brooklyn, NY 11238",
-      dropoff_hours: "Tue & Thu 11am–5pm",
-      email: "donations@example.org",
-      phone: "(718) 555-0142",
-    },
-    {
-      id: "np_uws_pantry",
-      name: "Example: West Side Community Pantry & Closet",
-      zone_id: "zone_uws",
-      address: "789 Example Blvd, New York, NY 10025",
-      dropoff_hours: "Sat 9am–1pm, Wed 3–7pm",
-      email: "closet@example.org",
-      phone: "(212) 555-0177",
-    },
-    {
-      id: "np_workforce",
-      name: "Example: Career Closet (interview attire)",
-      zone_id: "zone_soho",
-      address: "10 Example Pl, New York, NY 10013",
-      dropoff_hours: "Mon–Fri 9am–5pm",
-      email: "suits@example.org",
-      phone: "(212) 555-0123",
-    },
-    {
-      id: "np_furniture",
-      name: "Example: Furniture Bank (families leaving shelter)",
-      zone_id: "zone_soho",
-      address: "200 Example Way, New York, NY 10012",
-      dropoff_hours: "By appointment",
-      email: "furniture@example.org",
-      phone: "(212) 555-0168",
-    },
-  ];
-  nps.forEach((n) => store.insert("nonprofits", n));
+  EXAMPLE_NONPROFITS.forEach((n) => store.insert("nonprofits", { ...n }));
 
   // --- Neighborhood fallback drop-off sites (real, public) -----------------
   DROPOFF_SITES.forEach((site) => store.insert("nonprofits", { ...site, fallback: true }));

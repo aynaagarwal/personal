@@ -126,7 +126,7 @@ function engineFor(store) {
             pickup: run ? { date: fmtDate(run.date), window: run.window } : null,
             ask_first_link: i.status === "inquiry" ? `${publicUrl()}/ask/${i.id}` : null,
             going_to: np && {
-              name: np.name, address: np.address || null, dropoff_hours: np.dropoff_hours || null,
+              name: np.name, about: np.about || null, how_donations_are_used: np.use || null, address: np.address || null, dropoff_hours: np.dropoff_hours || null,
               phone: np.phone || null, email: np.email || null, website: np.website || null,
               how: np.how || null, takes: np.takes || null, not_accepted: np.not_accepted || null,
             },
@@ -280,7 +280,7 @@ function presentMatches(store, convo, donor, zone, items, sourceText, { append =
   const asked = [];
   const lines = [];
   for (const it of items) {
-    const m = matchItem(store, it, zone.id);
+    const m = matchItem(store, { ...it, donor_note: it.donor_note || sourceText }, zone.id);
     const status = m.type === "need" || m.type === "general" ? "matched" : m.type === "ask" ? "inquiry" : "info_only";
     const row = store.insert("items", {
       donor_id: donor.id,
@@ -305,6 +305,7 @@ function presentMatches(store, convo, donor, zone, items, sourceText, { append =
     const qty = it.quantity > 1 ? `${it.quantity} × ` : "";
     const icon = { need: "✅ ", general: "👍 ", ask: "🤔 " }[m.type] || "";
     lines.push(`• ${qty}${it.name}: ${icon}${m.message}`);
+    if (m.nonprofit && m.type !== "restricted") lines.push(...orgCard(m.nonprofit, { indent: "   " }));
   }
   for (const { row, m } of asked) lines.push(inquiryText(row, m.nonprofit, store));
 
@@ -316,6 +317,18 @@ function presentMatches(store, convo, donor, zone, items, sourceText, { append =
   }
   setState(store, convo, "awaiting_delivery", { draft: { matched_item_ids: matchedIds } });
   return `${lines.join("\n")}\n\n${deliveryPrompt(zone)}`;
+}
+
+/**
+ * A few lines about where an item is going: mission, how donations are used,
+ * and the drop-off address. Shown in texts and on the web pages.
+ */
+export function orgCard(np, { indent = "", address = true } = {}) {
+  return [
+    np.about && `${indent}About: ${np.about}`,
+    np.use && `${indent}How it's used: ${np.use}`,
+    address && np.address && `${indent}📍 ${np.address}${np.dropoff_hours ? ` (${np.dropoff_hours})` : ""}`,
+  ].filter(Boolean);
 }
 
 function deliveryPrompt(zone) {
@@ -364,7 +377,7 @@ export function rerouteInquiries(store, convo, donor, items) {
   const ids = items.map((i) => i.id);
   const prior = convo.state === "awaiting_delivery" ? convo.draft?.matched_item_ids || [] : [];
   setState(store, convo, "awaiting_delivery", { draft: { matched_item_ids: [...prior, ...ids] } });
-  return `No problem — ${general.name} can put your ${items.map((i) => i.name).join(", ")} to use. 👍\n\n${deliveryPrompt(store.get("zones", donor.zone_id))}`;
+  return `No problem — ${general.name} can put your ${items.map((i) => i.name).join(", ")} to use. 👍\n${orgCard(general).join("\n")}\n\n${deliveryPrompt(store.get("zones", donor.zone_id))}`;
 }
 
 /** Admin-side helpers: same transitions, driven from the coordinator dashboard. */

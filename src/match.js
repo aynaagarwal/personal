@@ -79,11 +79,12 @@ export function matchItem(store, item, zoneId, today = new Date().toISOString().
 
   if (candidates.length) {
     const { need, nonprofit, exact } = candidates[0];
-    if (exact) return { type: "need", need, nonprofit, message: `${nonprofit.name} needs this: "${need.title}"` };
-    // A close match in another neighborhood isn't worth the back-and-forth
-    // when a local drop-off site definitely takes the item.
+    // Pickups and drives are organized by neighborhood, so a need in another
+    // neighborhood loses to a local drop-off site that definitely takes the item.
     const local = nonprofit?.zone_id !== zoneId ? fallbackFor(store, item, zoneId) : null;
-    if (local && local.zone_id === zoneId && !local.accepts_worn) {
+    const useLocal = local && local.zone_id === zoneId && !local.accepts_worn;
+    if (exact && !useLocal) return { type: "need", need, nonprofit, message: `${nonprofit.name} needs this: "${need.title}"` };
+    if (useLocal) {
       return { type: "general", nonprofit: local, message: `No neighborhood drive needs this right now, but ${local.name} takes it.` };
     }
     return {
@@ -119,7 +120,8 @@ export function matchItem(store, item, zoneId, today = new Date().toISOString().
  */
 export function fallbackFor(store, item, zoneId) {
   const worn = item.condition === "worn";
-  const name = String(item.name || "").toLowerCase();
+  // The item name plus the donor's own words ("kids picture books, good").
+  const name = `${item.name || ""} ${item.donor_note || ""}`.toLowerCase();
   const mentions = (list) => (list || []).some((w) => name.includes(w));
   const fits = (n) =>
     (n.fallback || n.accepts_general) &&

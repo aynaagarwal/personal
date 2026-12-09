@@ -18,6 +18,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_hw_park_slope",
     name: "Housing Works Thrift Shop – Park Slope",
+    about: "Housing Works fights homelessness and HIV/AIDS in NYC.",
+    use: "Your donation is sold in their thrift shop, and the money funds housing, health care and job training for their clients.",
     zone_id: "zone_bk",
     priority: 1,
     address: "266 5th Ave, Brooklyn, NY 11215",
@@ -34,6 +36,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_big_reuse_gowanus",
     name: "Big Reuse – Gowanus",
+    about: "Big Reuse is a nonprofit reuse center that keeps usable goods and building materials out of landfills.",
+    use: "Your donation is resold at low prices to neighbors, and sales support their environmental and community greening programs.",
     zone_id: "zone_bk",
     priority: 2,
     address: "1 12th St, Brooklyn, NY 11215",
@@ -51,6 +55,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_little_essentials",
     name: "Little Essentials (ages 0–5)",
+    about: "Little Essentials gives free baby and toddler essentials to families with children up to age 5.",
+    use: "Items are cleaned, sorted and passed on free to families referred by social workers and partner agencies.",
     zone_id: "zone_bk",
     priority: 3,
     address: "1 Brooklyn Navy Yard, Building 240, Suite 205, Brooklyn, NY 11205",
@@ -67,6 +73,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_wearable_gap",
     name: "Wearable Collections at Grand Army Plaza Greenmarket",
+    about: "Textile collection at the Greenmarket, run with GrowNYC, that keeps clothing and fabric out of the trash.",
+    use: "Wearable pieces are resold or reused; worn-out textiles are recycled into things like rags and insulation.",
     zone_id: "zone_bk",
     priority: 9,
     accepts_worn: true,
@@ -87,6 +95,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_hw_columbus_74",
     name: "Housing Works Thrift Shop – Columbus & 74th",
+    about: "Housing Works fights homelessness and HIV/AIDS in NYC.",
+    use: "Your donation is sold in their thrift shop, and the money funds housing, health care and job training for their clients.",
     zone_id: "zone_uws",
     priority: 1,
     address: "306 Columbus Ave (74th–75th St), New York, NY 10023",
@@ -103,6 +113,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_ccc",
     name: "Cathedral Community Cares (Cathedral of St. John the Divine)",
+    about: "Cathedral Community Cares is the Cathedral of St. John the Divine's social service program for neighbors in need.",
+    use: "Clothes go to their free Clothing Closet, where guests, including people looking for work, pick out what they need.",
     zone_id: "zone_uws",
     priority: 2,
     address: "1047 Amsterdam Ave (at 112th St), New York, NY 10025",
@@ -120,6 +132,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_wearable_columbus",
     name: "Textile collection at the Columbus Ave Greenmarket (77th–81st St)",
+    about: "Textile collection at the Greenmarket, run with GrowNYC, that keeps clothing and fabric out of the trash.",
+    use: "Wearable pieces are resold or reused; worn-out textiles are recycled into things like rags and insulation.",
     zone_id: "zone_uws",
     priority: 9,
     accepts_worn: true,
@@ -140,6 +154,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_hw_soho",
     name: "Housing Works Thrift Shop – SoHo",
+    about: "Housing Works fights homelessness and HIV/AIDS in NYC.",
+    use: "Your donation is sold in their thrift shop, and the money funds housing, health care and job training for their clients.",
     zone_id: "zone_soho",
     priority: 1,
     address: "130 Crosby St, New York, NY 10012",
@@ -157,6 +173,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_hw_bookstore",
     name: "Housing Works Bookstore Café",
+    about: "Housing Works fights homelessness and HIV/AIDS in NYC; its volunteer-run bookstore caf\u00e9 is part of that work.",
+    use: "Donated books and media are sold in the store, and the money funds Housing Works' housing, health care and job programs.",
     zone_id: "zone_soho",
     priority: 2,
     address: "126 Crosby St, New York, NY 10012",
@@ -173,6 +191,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_bowery_mission",
     name: "The Bowery Mission",
+    about: "The Bowery Mission has served homeless and hungry New Yorkers since 1879 with meals, shelter and recovery programs.",
+    use: "Clothing and toiletries are given free to the people staying at or visiting the Mission.",
     zone_id: "zone_soho",
     priority: 3,
     address: "227 Bowery, New York, NY 10002",
@@ -193,6 +213,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_book_bodega_osh",
     name: "Brooklyn Book Bodega – Old Stone House",
+    about: "Brooklyn Book Bodega gives free books to kids to build a love of reading.",
+    use: "Books are handed out free to children and families at schools, community events and their book drop sites.",
     zone_id: "zone_bk",
     priority: 4,
     prefer_words: ["kid", "child", "picture", "board book", "baby book", "chapter book"],
@@ -210,6 +232,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_chips",
     name: "CHiPS",
+    about: "CHiPS is a Park Slope nonprofit that runs a soup kitchen and a home for young mothers and their babies.",
+    use: "Supplies go straight to the moms and babies living there and to the soup kitchen's daily meals.",
     zone_id: "zone_bk",
     priority: 1,
     address: "200 4th Ave, Brooklyn, NY 11217",
@@ -226,6 +250,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_st_marys",
     name: "St. Mary's Clothing Drive",
+    about: null,
+    use: null,
     zone_id: "zone_bk",
     priority: 4,
     address: "230 Classon Ave, Brooklyn, NY 11205",
@@ -243,6 +269,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_fjc_brooklyn",
     name: "NYC Family Justice Center – Brooklyn",
+    about: "NYC's Family Justice Centers give free, confidential help to survivors of domestic and gender-based violence and their families.",
+    use: "Items go directly to survivors and their children, many of whom left home with very little.",
     zone_id: "zone_bk",
     priority: 5,
     address: "350 Jay St, 15th floor, Brooklyn, NY 11201",
@@ -259,6 +287,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_sean_casey",
     name: "Sean Casey Animal Rescue",
+    about: "Sean Casey Animal Rescue is a Brooklyn shelter that rescues and rehomes dogs, cats and other animals.",
+    use: "Towels and linens become bedding and cleaning supplies for the animals in their care.",
     zone_id: "zone_bk",
     priority: 6,
     address: "153 E 3rd St, Brooklyn, NY 11218 (Windsor Terrace)",
@@ -278,6 +308,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_acc_manhattan",
     name: "ACC Manhattan Animal Care Center",
+    about: "Animal Care Centers of NYC is the city's shelter system, taking in thousands of animals a year.",
+    use: "Towels, blankets and sheets become bedding for animals waiting for adoption.",
     zone_id: "zone_uws",
     priority: 6,
     address: "326 E 110th St, New York, NY 10029 (East Harlem — across Central Park)",
@@ -297,6 +329,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_career_gear",
     name: "Career Gear (men's interview clothing)",
+    about: "Career Gear helps men get back to work with interview clothing and career coaching.",
+    use: "Suits and work clothes are given to men heading to job interviews, so they can walk in looking ready.",
     zone_id: "zone_soho",
     priority: 0,
     address: "125 Maiden Lane, Suite 3B, New York, NY 10038",
@@ -313,6 +347,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_animal_haven",
     name: "Animal Haven",
+    about: "Animal Haven is a Manhattan shelter that rescues cats and dogs and finds them homes.",
+    use: "Bedding and toys go to the cats and dogs staying at the shelter.",
     zone_id: "zone_soho",
     priority: 6,
     address: "200 Centre St (at Hester St), New York, NY 10013",
@@ -331,6 +367,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_fjc_manhattan",
     name: "NYC Family Justice Center – Manhattan",
+    about: "NYC's Family Justice Centers give free, confidential help to survivors of domestic and gender-based violence and their families.",
+    use: "Items go directly to survivors and their children, many of whom left home with very little.",
     zone_id: "zone_soho",
     priority: 5,
     address: "80 Centre St, 5th floor, New York, NY 10013",
@@ -349,6 +387,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_ny_cares_coats",
     name: "New York Cares Coat Drive",
+    about: "New York Cares runs the city's largest coat drive every winter.",
+    use: "Coats are cleaned, sorted and given free to New Yorkers in need through shelters, schools and community groups.",
     zone_id: null,
     priority: 5,
     address: "Warehouse: 157 W 31st St, New York, NY 10001, or any site on the Coat Drop Off Map",
@@ -366,6 +406,8 @@ export const DROPOFF_SITES = [
   {
     id: "site_mfta",
     name: "Materials for the Arts",
+    about: "Materials for the Arts is a city program that collects reusable supplies for the arts.",
+    use: "Items are given free to nonprofit arts groups and public school teachers.",
     zone_id: null,
     priority: 5,
     requires_words: ["computer", "laptop", "monitor", "printer", "scanner", "projector", "office chair", "art suppl", "posterboard", "frame"],

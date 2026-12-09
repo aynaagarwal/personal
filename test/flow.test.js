@@ -237,3 +237,20 @@ test("animal shelters never get pillows or comforters", async () => {
     assert.equal(fallbackFor(store, { name: "down comforter", category: "linens_bedding", condition: "good" }, zone), null);
   }
 });
+
+test("match texts explain the organization and give the drop-off address", async () => {
+  await say("sim:about", "11215");
+  const reply = await say("sim:about", "kids picture books, good condition");
+  assert.match(reply, /Brooklyn Book Bodega/);
+  assert.match(reply, /About: .*free books to kids/);
+  assert.match(reply, /How it's used: /);
+  assert.match(reply, /📍 .*336 3rd St/);
+});
+
+test("a local site beats a listed need in another neighborhood", () => {
+  // Kids' books are on the UWS pantry's list, but a Park Slope donor has Book Bodega nearby.
+  const m = matchItem(store, { name: "books", donor_note: "kids books", category: "books", condition: "good", quantity: 5 }, "zone_bk");
+  assert.equal(m.nonprofit.id, "site_book_bodega_osh");
+  const uws = matchItem(store, { name: "books", donor_note: "kids books", category: "books", condition: "good", quantity: 5 }, "zone_uws");
+  assert.equal(uws.type, "need");
+});

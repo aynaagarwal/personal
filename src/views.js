@@ -82,11 +82,12 @@ export function giveForm({ zones, error }) {
   );
 }
 
-export function giveResult({ lines, delivery, run, zone, dropoffs, asks = [] }) {
+export function giveResult({ lines, delivery, run, zone, dropoffs, asks = [], orgs = [] }) {
   return layout(
     "Thank you",
     `<h1>Thank you, neighbor! 💛</h1>
     <ul class="results">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
+    ${orgs.length ? `<div class="card"><h3>Where your donation goes</h3>${orgs.map((np) => `<p><strong>${esc(np.name)}</strong>${np.about ? `<br>${esc(np.about)}` : ""}${np.use ? `<br><span class="muted">How it's used:</span> ${esc(np.use)}` : ""}${np.address ? `<br>📍 ${esc(np.address)}` : ""}${np.website ? ` · <a href="${esc(np.website)}" target="_blank" rel="noopener">website</a>` : ""}</p>`).join("")}</div>` : ""}
     ${delivery === "pickup" && run ? `<div class="card"><h3>You're on the ${fmtDate(run.date)} pickup</h3><p>${esc(run.window)}</p><p>${esc(zone.pickup_instructions)}</p></div>` : ""}
     ${dropoffs?.length ? `<div class="card"><h3>Where to drop it off</h3>${dropoffs.map((np) => `<p><strong>${esc(np.name)}</strong><br>${esc(np.address)}<br>Hours: ${esc(np.dropoff_hours)}</p>`).join("")}</div>` : ""}
     ${asks.map((a) => `<div class="card"><h3>Ask first: ${esc(a.name)}</h3><p>It's close to what the nonprofit is collecting, but not on their list. We wrote an email you can send to check.</p><p><a class="btn" href="/ask/${a.id}">See contact info &amp; email draft</a></p></div>`).join("")}
@@ -237,7 +238,7 @@ export function adminPage({ store, drives, aiOn, twilioOn }) {
     ${zones.map((z) => {
       const sites = store.filter("nonprofits", (n) => n.fallback && n.zone_id === z.id).sort((a, b) => (a.priority ?? 5) - (b.priority ?? 5));
       return `<h3>${esc(z.name)}</h3><table><thead><tr><th>#</th><th>Site</th><th>Takes</th><th>Hours &amp; how</th><th>Contact</th></tr></thead><tbody>
-      ${sites.map((n) => `<tr><td>${n.priority ?? ""}</td><td><a href="${esc(n.website || "#")}" target="_blank" rel="noopener">${esc(n.name)}</a><br><span class="small muted">${esc(n.address)}</span>${n.verify ? `<br><span class="small warn">⚠️ ${esc(n.verify)}</span>` : ""}</td>
+      ${sites.map((n) => `<tr><td>${n.priority ?? ""}</td><td><a href="${esc(n.website || "#")}" target="_blank" rel="noopener">${esc(n.name)}</a><br><span class="small muted">${esc(n.address)}</span>${n.about ? `<br><span class="small">${esc(n.about)} ${esc(n.use || "")}</span>` : ""}${n.verify ? `<br><span class="small warn">⚠️ ${esc(n.verify)}</span>` : ""}</td>
         <td class="small">${esc(n.takes || "")}${n.not_accepted ? `<br><span class="muted">Not: ${esc(n.not_accepted)}</span>` : ""}<br>${(n.fallback_categories || []).map((c) => `<span class="tag">${esc(CATEGORIES[c] || c)}</span>`).join(" ")}${n.accepts_worn ? ' <span class="tag">any condition</span>' : ""}</td>
         <td class="small">${esc(n.dropoff_hours)}${n.how ? `<br>${esc(n.how)}` : ""}</td>
         <td class="small">${n.phone ? esc(n.phone) : '<span class="warn">no phone found</span>'}${n.email ? `<br>${esc(n.email)}` : ""}</td></tr>`).join("")}

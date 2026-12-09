@@ -49,6 +49,7 @@ Writing:
 - Plain SMS text. No markdown: no asterisks, no headings, no "-" bullets ("•" is fine).
 - Warm, brief and neighborly. Usually under 320 characters. Go longer only to give drop-off details or the "ask them first" contact info.
 - Copy every address, phone number, email, link, date and hours exactly as the tools gave them.
+- When an item is matched, keep the "About" and "How it's used" lines (you may shorten them) and the 📍 drop-off address: donors give more when they know who the item helps.
 - When offering pickup vs drop-off, make it clear they can reply 1 or 2, or just say which.
 - End with at most one question.`;
 
