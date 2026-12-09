@@ -8,10 +8,12 @@ process.env.OFFLINE_CLASSIFIER = "1";
 
 const { Store } = await import("../src/store.js");
 const { seed } = await import("../src/seed.js");
-const { handleInbound } = await import("../src/flow.js");
+const { handleInbound, markNotFound } = await import("../src/flow.js");
+const { setNow } = await import("../src/time.js");
 
 let store;
 beforeEach(() => {
+  setNow("2026-12-09T17:00:00Z"); // Wed noon NY: pickups Sat Dec 12 and 19 are both open
   store = new Store(":memory:");
   seed(store);
 });
@@ -137,5 +139,75 @@ test("CONVERSATION_MODE=scripted skips Claude", async () => {
   const claude = fakeClaude([]);
   const reply = await handleInbound(store, { phone: "sim:8", text: "10024" }, { client: claude, mode: "scripted" });
   assert.match(reply, /Upper West Side/);
+  assert.equal(claude.requests.length, 0);
+});
+
+// --- Pickup-coordination tools: each is gated by state, like the others ---
+
+/** Scripted (no Claude) steps up to a booked or offered pickup. */
+async function toDateChoice(phone) {
+  await say(phone, "11215", null);
+  await say(phone, "2 kids winter coats, good", null);
+  await say(phone, "1", null);
+  return say(phone, "412 5th Ave Apt 2", null);
+}
+const stateOf = (phone) => store.find("conversations", (c) => c.phone === phone).state;
+const toolError = (claude, i = 0) => JSON.parse(claude.requests[1].messages.at(-1).content[i].content).error;
+
+test("choose_pickup_date only works once dates are offered", async () => {
+  await say("sim:g1", "11215", null);
+  let claude = fakeClaude([calls(["choose_pickup_date", { option: 2 }]), says("Let's find your item first!")]);
+  await say("sim:g1", "next week works", claude);
+  assert.match(toolError(claude), /haven't offered pickup dates/);
+
+  assert.match(await toDateChoice("sim:g2"), /Which pickup works\?/);
+  claude = fakeClaude([calls(["choose_pickup_date", { option: 2 }]), (req) => says(JSON.parse(req.messages.at(-1).content[0].content).reply)()]);
+  const reply = await say("sim:g2", "the 19th please", claude);
+  assert.match(reply, /Sat, Dec 19/);
+  const item = store.find("items", (i) => i.status === "pickup_scheduled");
+  assert.equal(store.get("runs", item.run_id).date, "2026-12-19");
+});
+
+test("skip_pickup and request_handoff need a scheduled pickup", async () => {
+  await say("sim:g3", "11215", null);
+  const claude = fakeClaude([calls(["skip_pickup", {}], ["request_handoff", {}]), says("You don't have a pickup yet.")]);
+  await say("sim:g3", "can we do next week and I'll hand it to you", claude);
+  assert.match(toolError(claude, 0), /no pickup scheduled to move/);
+  assert.match(toolError(claude, 1), /nothing to hand over/);
+
+  await toDateChoice("sim:g4");
+  await say("sim:g4", "1", null); // Sat Dec 12
+  const ok = fakeClaude([calls(["skip_pickup", {}], ["request_handoff", {}]), says("Done: moved to Dec 19, and your driver will text when close.")]);
+  await say("sim:g4", "won't be ready, also I'd like to hand it over", ok);
+  const results = ok.requests[1].messages.at(-1).content.map((c) => JSON.parse(c.content));
+  assert.match(results[0].reply, /moved to the Sat, Dec 19 pickup/);
+  assert.match(results[1].reply, /hand it over in person/);
+  const item = store.find("items", (i) => i.status === "pickup_scheduled");
+  assert.equal(store.get("runs", item.run_id).date, "2026-12-19");
+  assert.equal(item.handoff, true);
+});
+
+test("missed_pickup_choice only works after the driver marked Not found", async () => {
+  await toDateChoice("sim:g5");
+  await say("sim:g5", "1", null);
+  let claude = fakeClaude([calls(["missed_pickup_choice", { choice: "next_pickup" }]), says("Your pickup is still on for Saturday.")]);
+  await say("sim:g5", "move me to next week", claude);
+  assert.match(toolError(claude), /No missed pickup/);
+
+  const item = store.find("items", (i) => i.status === "pickup_scheduled");
+  markNotFound(store, item.run_id, item.donor_id);
+  assert.equal(stateOf("sim:g5"), "awaiting_missed_pickup");
+  claude = fakeClaude([calls(["missed_pickup_choice", { choice: "dropoff" }]), (req) => says(JSON.parse(req.messages.at(-1).content[0].content).reply)()]);
+  const reply = await say("sim:g5", "I'll just bring it myself", claude);
+  assert.match(reply, /Here's where to bring it/);
+  assert.equal(store.get("items", item.id).status, "dropoff_pledged");
+});
+
+test("SKIP and HANDOFF texts skip Claude, like STOP and HELP", async () => {
+  await toDateChoice("sim:g6");
+  await say("sim:g6", "1", null);
+  const claude = fakeClaude([]); // would throw if called
+  assert.match(await say("sim:g6", "SKIP", claude), /moved to the Sat, Dec 19 pickup/);
+  assert.match(await say("sim:g6", "HANDOFF", claude), /hand it over in person/);
   assert.equal(claude.requests.length, 0);
 });
