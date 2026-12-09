@@ -10,7 +10,7 @@ import { classify } from "./classify.js";
 import { matchItem, inquiryEmail, fallbackFor } from "./match.js";
 import { nextWeekday } from "./seed.js";
 import { CATEGORIES } from "./categories.js";
-import { CITYWIDE_HELP } from "./dropoff_sites.js";
+import { NO_FALLBACK_TEXT } from "./dropoff_sites.js";
 
 export const BRAND = process.env.BRAND_NAME || "Giving Loop";
 const MAX_ITEMS = 3;
@@ -268,7 +268,7 @@ function inquiryText(item, nonprofit, store) {
     contact,
     `We wrote the email for you: ${publicUrl()}/ask/${item.id}`,
     "",
-    `When they say yes, reply YES and we'll set up pickup or drop-off.${general ? ` Or reply OTHER to send it to ${general.name} instead.` : ""}`,
+    `When they say yes, reply YES and we'll set up pickup or drop-off.${general ? ` Or reply OTHER to send it to ${general.name} instead.` : " If they can't use it, reply OTHER."}`,
   ].filter((l) => l !== null && l !== undefined).join("\n");
 }
 
@@ -289,7 +289,7 @@ export function rerouteInquiries(store, convo, donor, items) {
   if (!general) {
     for (const it of items) store.update("items", it.id, { status: "info_only", match_type: "recycle" });
     setState(store, convo, "awaiting_item", { draft: null });
-    return `Thanks for checking! None of our neighborhood drop-off sites take this one. ${CITYWIDE_HELP.text}, or try your local Buy Nothing group. Send a photo anytime you have something else to give.`;
+    return `Thanks for checking! ${NO_FALLBACK_TEXT}\n\nSend a photo anytime you have something else to give.`;
   }
   for (const it of items) store.update("items", it.id, { status: "matched", match_type: "general", need_id: null, nonprofit_id: general.id });
   const ids = items.map((i) => i.id);

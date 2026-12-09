@@ -19,6 +19,7 @@ export const CATEGORIES = {
   electronics: "Working electronics & small appliances",
   hygiene_unopened: "Unopened toiletries & hygiene",
   sports_outdoor: "Sports & outdoor gear",
+  pet_supplies: "Pet supplies (leashes, crates, carriers, pet beds, toys)",
   other: "Other",
 };
 

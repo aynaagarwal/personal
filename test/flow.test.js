@@ -154,12 +154,35 @@ test("OTHER reroutes a close match to the neighborhood fallback site", async () 
   assert.equal(store.find("items", (i) => i.name === "kitchen").match_type, "general");
 });
 
-test("OTHER with nothing local that fits points to donateNYC", async () => {
+test("OTHER with no real fallback suggests Buy Nothing groups and neighbors", async () => {
   const p = "+19175550011";
   await say(p, "11215");
   await say(p, "pillow, like new");
   const r = await say(p, "other");
-  assert.match(r, /donateNYC/);
+  assert.match(r, /couldn't find a place/);
+  assert.match(r, /Buy Nothing/);
+  assert.match(r, /neighbors/);
+  assert.doesNotMatch(r, /donateNYC/);
+});
+
+test("doc sites are used: kids books, pet supplies, linens, office tech", async () => {
+  const { fallbackFor } = await import("../src/match.js");
+  const f = (name, category, zone) => fallbackFor(store, { name, category, condition: "good" }, zone)?.id;
+  assert.equal(f("children's picture books", "books", "zone_bk"), "site_book_bodega_osh");
+  assert.equal(f("novels", "books", "zone_bk"), "site_hw_park_slope");
+  assert.equal(f("dog crate", "pet_supplies", "zone_soho"), "site_animal_haven");
+  assert.equal(f("bath towels", "linens_bedding", "zone_uws"), "site_acc_manhattan");
+  assert.equal(f("bath towels", "linens_bedding", "zone_bk"), "site_sean_casey");
+  assert.equal(f("men's suit", "professional_attire", "zone_soho"), "site_career_gear");
+  assert.equal(f("diapers", "hygiene_unopened", "zone_bk"), "site_chips");
+  assert.equal(f("laptop", "electronics", "zone_soho"), "site_mfta");
+  assert.equal(f("toaster", "electronics", "zone_soho"), undefined, "MFTA takes office tech only");
+});
+
+test("no real fallback gives the Buy Nothing message", () => {
+  const m = matchItem(store, { name: "toaster", category: "electronics", condition: "good", quantity: 1 }, "zone_soho");
+  assert.equal(m.type, "recycle");
+  assert.match(m.message, /couldn't find a place that would work/);
 });
 
 test("fallbacks are chosen per neighborhood and item type", async () => {
@@ -205,4 +228,12 @@ test("a sure local drop-off beats asking a nonprofit in another neighborhood", (
   const m = matchItem(store, { name: "novels", category: "books", condition: "good", quantity: 5 }, "zone_soho");
   assert.equal(m.type, "general");
   assert.equal(m.nonprofit.id, "site_hw_bookstore");
+});
+
+test("animal shelters never get pillows or comforters", async () => {
+  const { fallbackFor } = await import("../src/match.js");
+  for (const zone of ["zone_bk", "zone_uws", "zone_soho"]) {
+    assert.equal(fallbackFor(store, { name: "pillow", category: "linens_bedding", condition: "good" }, zone), null);
+    assert.equal(fallbackFor(store, { name: "down comforter", category: "linens_bedding", condition: "good" }, zone), null);
+  }
 });

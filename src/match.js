@@ -1,7 +1,7 @@
 // Need-led matching: an item goes to an open nonprofit need first, a general
 // reuse partner second, and a "here's how to recycle it" answer last.
 import { CONDITIONS, RESTRICTED } from "./categories.js";
-import { CITYWIDE_HELP } from "./dropoff_sites.js";
+import { NO_FALLBACK_TEXT } from "./dropoff_sites.js";
 
 const CONDITION_RANK = Object.fromEntries(CONDITIONS.map((c, i) => [c, CONDITIONS.length - i])); // new=4 ... worn=1
 
@@ -107,7 +107,7 @@ export function matchItem(store, item, zoneId, today = new Date().toISOString().
   }
   return {
     type: "recycle",
-    message: `None of our partners in your neighborhood take this right now. ${CITYWIDE_HELP.text}, or try your local Buy Nothing group.`,
+    message: NO_FALLBACK_TEXT,
   };
 }
 
@@ -119,11 +119,18 @@ export function matchItem(store, item, zoneId, today = new Date().toISOString().
  */
 export function fallbackFor(store, item, zoneId) {
   const worn = item.condition === "worn";
+  const name = String(item.name || "").toLowerCase();
+  const mentions = (list) => (list || []).some((w) => name.includes(w));
   const fits = (n) =>
     (n.fallback || n.accepts_general) &&
     (!n.fallback_categories || n.fallback_categories.includes(item.category)) &&
+    (!n.requires_words || mentions(n.requires_words)) &&
+    !mentions(n.excludes_words) && // e.g. animal shelters: no pillows, comforters or down
+    (!n.season_end || n.season_end >= new Date().toISOString().slice(0, 10)) && // e.g. Materials for the Arts: computers, office chairs only
     (worn ? n.accepts_worn : !n.accepts_worn);
-  const byPriority = (a, b) => (a.priority ?? 5) - (b.priority ?? 5);
+  // A site that specializes in this kind of item (prefer_words, e.g. "kids" books) goes first, then priority.
+  const rank = (n) => (mentions(n.prefer_words) ? -100 : 0) + (n.priority ?? 5);
+  const byPriority = (a, b) => rank(a) - rank(b);
   const local = store.filter("nonprofits", (n) => fits(n) && n.zone_id === zoneId).sort(byPriority);
   if (local.length) return local[0];
   return store.filter("nonprofits", (n) => fits(n) && !n.zone_id).sort(byPriority)[0] || null;

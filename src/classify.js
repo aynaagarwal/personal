@@ -119,6 +119,7 @@ const KEYWORDS = [
   ["furniture_small", /\b(chairs?|nightstands?|lamps?|side tables?|stools?|shel(f|ves))\b/i],
   ["electronics", /\b(laptops?|tvs?|monitors?|microwaves?|toasters?|blenders?|phones?|tablets?|speakers?)\b/i],
   ["hygiene_unopened", /\b(unopened|sealed)\b.*\b(toiletr|shampoo|soap|toothpaste|deodorant)/i],
+  ["pet_supplies", /\b(leash(es)?|harness(es)?|crates?|pet (bed|carrier|toy)s?|dog (bed|toy|bowl)s?|cat (tree|toy|bed)s?|litter box)\b/i],
   ["sports_outdoor", /\b(bike|bicycle|helmet|ball|tent|skates?|yoga)\b/i],
   ["clothing_adult", /\b(cloth(es|ing)|shirts?|pants|jeans|sweaters?|dress(es)?)\b/i],
 ];
