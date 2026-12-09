@@ -23,6 +23,7 @@ const STATE_WORDS = {
   awaiting_followup: "We asked one follow-up question about the item(s) (condition/size); waiting for the answer.",
   awaiting_delivery: "Items are matched; waiting for them to choose volunteer pickup (1) or drop-off (2).",
   awaiting_address: "They chose pickup; waiting for their street address.",
+  awaiting_missed_pickup: "Their driver came by and didn't find the items; waiting for them to choose next week's pickup (1) or drop-off (2).",
   awaiting_pickup_date: "We offered pickup dates (see pickup_date_options); waiting for them to pick 1 or 2.",
   dropoff_pledged: "They're dropping items off; waiting for them to say they've done it.",
 };
@@ -39,6 +40,7 @@ How to work:
 - Picking one of the pickup dates we offered ("the 19th works", "next week") → choose_pickup_date with its option number. Donors never choose a time of day: each neighborhood has one pickup window.
 - The nonprofit we asked said yes or no, or the donor would rather not wait → nonprofit_replied.
 - Their pickup won't be ready, or they want a later week → skip_pickup. They want to hand it over in person, or ask the driver to text first → request_handoff.
+- After a missed pickup ("Your driver came by and didn't see it"), their choice → missed_pickup_choice.
 - They've dropped it off → confirm_dropped_off. Wants to cancel and start fresh → start_over.
 - Questions about where, when, hours, what a place takes, their pickup date → get_details.
 - Asks us to stop texting → opt_out.
@@ -66,6 +68,7 @@ const TOOLS = [
   { name: "choose_pickup_date", description: "Donor picked one of the pickup dates we offered: option 1 (the earlier date) or 2 (the later one).", input_schema: obj({ option: { type: "integer", enum: [1, 2] } }) },
   { name: "skip_pickup", description: "Move the donor's scheduled pickup to the next pickup that still has room (their items won't be ready, or they'll be away).", input_schema: obj() },
   { name: "request_handoff", description: "Donor wants to hand items to the driver in person: the driver will text when they're about 10 minutes away.", input_schema: obj() },
+  { name: "missed_pickup_choice", description: "After the driver didn't find the donor's items: move them to the next pickup, or drop them off instead.", input_schema: obj({ choice: { type: "string", enum: ["next_pickup", "dropoff"] } }) },
   { name: "save_address", description: "Save the donor's street address (and apt #) for a volunteer pickup.", input_schema: obj({ address: { type: "string" } }) },
   { name: "nonprofit_replied", description: "For items where we told the donor to ask the nonprofit first: 'yes' if the nonprofit will take it; 'no' if they won't, or the donor would rather send it elsewhere.", input_schema: obj({ answer: { type: "string", enum: ["yes", "no"] } }) },
   { name: "confirm_dropped_off", description: "Donor says they've dropped off their items.", input_schema: obj() },
@@ -184,6 +187,9 @@ async function runTool(name, input, { store, phone, images, step, engine }) {
     case "request_handoff":
       if (!engine.hasScheduledPickup(phone)) return { error: "They have no pickup scheduled, so there's nothing to hand over yet." };
       return done("HANDOFF");
+    case "missed_pickup_choice":
+      if (s() !== "awaiting_missed_pickup") return { error: "No missed pickup is waiting on their answer." };
+      return done(input.choice === "dropoff" ? "2" : "1");
     case "save_address": {
       if (s() !== "awaiting_address") return { error: "We only take an address after they choose pickup." };
       const address = String(input.address || "").trim();

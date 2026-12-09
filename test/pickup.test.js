@@ -205,3 +205,154 @@ test("HANDOFF marks the pickup as a hand-off; SoHo business stops always are", a
   assert.doesNotMatch(s, /Reply HANDOFF/);
   assert.equal(itemsOf("sim:soho")[0].handoff, true);
 });
+
+// --- 5. Driver link -----------------------------------------------------------
+
+const { createApp } = await import("../server.js");
+
+/** Start the app on a free port; returns { url, close }. */
+function serve() {
+  const srv = createApp(store).listen(0);
+  return { url: `http://localhost:${srv.address().port}`, close: () => srv.close() };
+}
+const post = (url, body = {}) => fetch(url, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body) });
+const outboxTo = (phone) => store.filter("outbox", (m) => m.phone === phone).map((m) => m.text);
+
+/** Two donors booked on the Dec 12 Park Slope run; returns the run. */
+async function bookedRun() {
+  await coatsReady("sim:d1", { address: "412 5th Ave Apt 2" });
+  await say("sim:d1", "1");
+  await coatsReady("sim:d2", { address: "88 Berkeley Pl" });
+  await say("sim:d2", "1");
+  return store.get("runs", itemsOf("sim:d1")[0].run_id);
+}
+const donorId = (phone) => store.find("donors", (d) => d.phone === phone).id;
+
+test("the driver link shows only its own run and expires after the run date", async () => {
+  const run = await bookedRun();
+  await coatsReady("sim:other", { address: "1 Other St" });
+  await say("sim:other", "2"); // week 2: a different run
+  const app = serve();
+  try {
+    let res = await fetch(`${app.url}/driver/${run.id}/${run.token}`);
+    let html = await res.text();
+    assert.equal(res.status, 200);
+    assert.match(html, /412 5th Ave/);
+    assert.match(html, /Apt 2/);
+    assert.match(html, /88 Berkeley Pl/);
+    assert.doesNotMatch(html, /1 Other St/, "no stops from other runs");
+    assert.doesNotMatch(html, /sim:d1|sim:d2/, "no donor phone numbers");
+    assert.match(html, /google\.com\/maps\/dir\/.*PLACEHOLDER/, "hub zone: route ends at the hub");
+
+    assert.equal((await fetch(`${app.url}/driver/${run.id}/wrong-token`)).status, 404);
+    const other = store.get("runs", itemsOf("sim:other")[0].run_id);
+    assert.equal((await fetch(`${app.url}/driver/${other.id}/${run.token}`)).status, 404, "a token only opens its own run");
+
+    setNow("2026-12-13T04:58:00Z"); // Sat Dec 12, 11:58pm NY: still works
+    assert.equal((await fetch(`${app.url}/driver/${run.id}/${run.token}`)).status, 200);
+    setNow("2026-12-13T05:00:00Z"); // Sun 12:00am NY: expired
+    res = await fetch(`${app.url}/driver/${run.id}/${run.token}`);
+    assert.equal(res.status, 410);
+    assert.equal((await post(`${app.url}/driver/${run.id}/${run.token}/stops/${donorId("sim:d1")}/picked_up`)).status, 410);
+  } finally {
+    app.close();
+  }
+});
+
+test("same-day zones route to the nonprofits instead of the hub", async () => {
+  store.update("zones", "zone_bk", { delivery_model: "same_day" });
+  const run = await bookedRun();
+  const app = serve();
+  try {
+    const html = await (await fetch(`${app.url}/driver/${run.id}/${run.token}`)).text();
+    assert.match(html, /Route ends at the nonprofits/);
+    assert.doesNotMatch(html, /Unloaded at hub/);
+    assert.match(html, /maps\/dir\/.*123%20Example%20Ave/);
+  } finally {
+    app.close();
+  }
+});
+
+test("HANDOFF stops get an On my way button that texts the donor", async () => {
+  const run = await bookedRun();
+  await say("sim:d2", "HANDOFF");
+  const app = serve();
+  try {
+    const html = await (await fetch(`${app.url}/driver/${run.id}/${run.token}`)).text();
+    assert.equal((html.match(/on_my_way/g) || []).length, 1, "only the hand-off stop has the button");
+    await post(`${app.url}/driver/${run.id}/${run.token}/stops/${donorId("sim:d2")}/on_my_way`);
+    assert.match(outboxTo("sim:d2").at(-1), /driver is about 10 minutes away/);
+    await post(`${app.url}/driver/${run.id}/${run.token}/stops/${donorId("sim:d1")}/on_my_way`);
+    assert.equal(outboxTo("sim:d1").length, 0, "no text for a stop that isn't a hand-off");
+  } finally {
+    app.close();
+  }
+});
+
+test("Not found texts the donor, and replying 1 moves them to next week", async () => {
+  const run = await bookedRun();
+  const app = serve();
+  try {
+    await post(`${app.url}/driver/${run.id}/${run.token}/stops/${donorId("sim:d1")}/not_found`);
+  } finally {
+    app.close();
+  }
+  assert.equal(itemsOf("sim:d1")[0].status, "not_found");
+  assert.match(outboxTo("sim:d1").at(-1), /didn't see it\. Reply 1 to move to next week's pickup, or 2 to drop it off yourself/);
+  assert.equal(stateOf("sim:d1"), "awaiting_missed_pickup");
+  const need = store.get("needs", itemsOf("sim:d1")[0].need_id);
+  const pledged = need.qty_pledged;
+
+  const r = await say("sim:d1", "1");
+  assert.match(r, /Sat, Dec 19 pickup/);
+  const item = itemsOf("sim:d1")[0];
+  assert.equal(item.status, "pickup_scheduled");
+  assert.equal(store.get("runs", item.run_id).date, "2026-12-19");
+  assert.equal(store.get("needs", need.id).qty_pledged, pledged, "the pledge carries over, not doubled");
+});
+
+test("Not found, then 2 gives drop-off details without double-pledging", async () => {
+  const run = await bookedRun();
+  markNotFoundFor(run, "sim:d2");
+  const need = store.get("needs", itemsOf("sim:d2")[0].need_id);
+  const pledged = need.qty_pledged;
+  const r = await say("sim:d2", "2");
+  assert.match(r, /Here's where to bring it/);
+  assert.equal(itemsOf("sim:d2")[0].status, "dropoff_pledged");
+  assert.equal(store.get("needs", need.id).qty_pledged, pledged);
+});
+function markNotFoundFor(run, phone) {
+  return flow.markNotFound(store, run.id, donorId(phone));
+}
+
+test("Can't take releases the pledge and texts the donor kindly", async () => {
+  const run = await bookedRun();
+  const item = itemsOf("sim:d1")[0];
+  const before = store.get("needs", item.need_id).qty_pledged;
+  const app = serve();
+  try {
+    await post(`${app.url}/driver/${run.id}/${run.token}/stops/${donorId("sim:d1")}/cant_take`, { reason: "wet" });
+  } finally {
+    app.close();
+  }
+  assert.equal(store.get("items", item.id).status, "declined");
+  assert.equal(store.get("needs", item.need_id).qty_pledged, before - item.quantity);
+  const text = outboxTo("sim:d1").at(-1);
+  assert.match(text, /couldn't take your coats today \(it was wet\)/);
+  assert.match(text, /Thank you/);
+  assert.doesNotMatch(text, /reuse partner/, "the item stayed with the donor");
+});
+
+test("Picked up, then Unloaded at hub moves the run's items to at_hub", async () => {
+  const run = await bookedRun();
+  const app = serve();
+  try {
+    await post(`${app.url}/driver/${run.id}/${run.token}/stops/${donorId("sim:d1")}/picked_up`);
+    assert.equal(itemsOf("sim:d1")[0].status, "picked_up");
+    await post(`${app.url}/driver/${run.id}/${run.token}/unloaded`);
+  } finally {
+    app.close();
+  }
+  assert.equal(itemsOf("sim:d1")[0].status, "at_hub");
+  assert.equal(itemsOf("sim:d2")[0].status, "pickup_scheduled", "not picked up, so not at the hub");
+});

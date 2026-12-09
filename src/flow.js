@@ -70,7 +70,7 @@ export async function handleInbound(store, { phone, text = "", images = [] }, { 
   return reply;
 }
 
-const OPEN = ["matched", "inquiry", "pickup_scheduled", "dropoff_pledged", "picked_up"];
+const OPEN = ["matched", "inquiry", "pickup_scheduled", "dropoff_pledged", "picked_up", "not_found", "at_hub", "out_for_delivery"];
 
 /** What the conversational layer may read and do, keyed by phone. */
 function engineFor(store) {
@@ -80,7 +80,7 @@ function engineFor(store) {
     log: (phone) => convo(phone).log,
     state: (phone) => convo(phone).state,
     setState: (phone, state) => setState(store, convo(phone), state, { draft: null, pending_text: null, pending_images: [] }),
-    busy: (phone) => ["awaiting_followup", "awaiting_delivery", "awaiting_address", "awaiting_pickup_date"].includes(convo(phone).state),
+    busy: (phone) => ["awaiting_followup", "awaiting_delivery", "awaiting_address", "awaiting_pickup_date", "awaiting_missed_pickup"].includes(convo(phone).state),
     /** A new item arrived while we were waiting on a question: drop the question, keep matched items. */
     prepareForItem(phone) {
       const c = convo(phone);
@@ -153,7 +153,7 @@ async function route(store, convo, donor, body, cmd, images) {
 
   // Replies about items we asked a nonprofit about ("close" matches)
   const inquiries = store.filter("items", (i) => i.donor_id === donor.id && i.status === "inquiry");
-  if (inquiries.length && !["awaiting_followup", "awaiting_address", "awaiting_pickup_date"].includes(convo.state)) {
+  if (inquiries.length && !["awaiting_followup", "awaiting_address", "awaiting_pickup_date", "awaiting_missed_pickup"].includes(convo.state)) {
     if (/^(yes|y|yep|yeah|they said yes)\b/i.test(body)) return confirmInquiries(store, convo, donor, inquiries);
     if (/^(other|no|nope|they said no)\b/i.test(body)) return rerouteInquiries(store, convo, donor, inquiries);
   }
@@ -236,6 +236,14 @@ async function route(store, convo, donor, body, cmd, images) {
         return intake(store, convo, donor, zone, body, images, { append: true });
       }
       return datePrompt(options, zone);
+    }
+
+    case "awaiting_missed_pickup": {
+      // The driver didn't find it: 1 = next week's pickup, 2 = drop it off.
+      if (/^\s*1\b|next|resched|another|again/i.test(body)) return rescheduleMissed(store, convo, donor);
+      if (/^\s*2\b|drop/i.test(body)) return dropoffMissed(store, convo);
+      if (images.length || hasItemContent) return intake(store, convo, donor, store.get("zones", donor.zone_id), body, images);
+      return MISSED_TEXT;
     }
 
     case "dropoff_pledged": {
@@ -499,6 +507,51 @@ function requestHandoff(store, donor) {
   return "Got it! Your driver will text when they're about 10 minutes away so you can hand it over in person.";
 }
 
+export const MISSED_TEXT = "Your driver came by and didn't see it. Reply 1 to move to next week's pickup, or 2 to drop it off yourself.";
+
+/**
+ * Driver tapped "Not found" at a stop. The items keep their pledge while the
+ * donor decides; returns the text to send them.
+ */
+export function markNotFound(store, runId, donorId) {
+  const items = store.filter("items", (i) => i.run_id === runId && i.donor_id === donorId && i.status === "pickup_scheduled");
+  if (!items.length) return null;
+  for (const i of items) store.update("items", i.id, { status: "not_found", not_found_at: now().toISOString() });
+  const donor = store.get("donors", donorId);
+  setState(store, getConversation(store, donor.phone), "awaiting_missed_pickup", { draft: { missed_item_ids: items.map((i) => i.id), missed_run_id: runId } });
+  return { phone: donor.phone, text: MISSED_TEXT };
+}
+
+function rescheduleMissed(store, convo, donor) {
+  const items = (convo.draft?.missed_item_ids || []).map((id) => store.get("items", id)).filter((i) => i?.status === "not_found");
+  const missedRun = store.get("runs", convo.draft?.missed_run_id);
+  const zone = store.get("zones", donor.zone_id);
+  const [next] = eligibleRuns(store, zone, { units: items.reduce((s, i) => s + unitsFor(i), 0), donorId: donor.id, after: missedRun?.date, limit: 1 });
+  if (!next) return "Sorry, the next pickups are full. Reply 2 and we'll send the drop-off address and hours instead.";
+  for (const i of items) store.update("items", i.id, { status: "pickup_scheduled", run_id: next.id });
+  setState(store, convo, "done", { draft: null });
+  return `You're on the ${fmtDate(next.date)} pickup (${next.window.replace(/^\w+ /, "")}). ${zone.pickup_instructions} We'll remind you the night before.`;
+}
+
+function dropoffMissed(store, convo) {
+  const ids = (convo.draft?.missed_item_ids || []).filter((id) => store.get("items", id)?.status === "not_found");
+  setState(store, convo, "dropoff_pledged", { draft: null });
+  return dropoffDetails(store, ids, { alreadyPledged: true });
+}
+
+export const CANT_TAKE_REASONS = { wet: "it was wet", stained: "it was stained", broken: "it was broken", not_as_described: "it wasn't what we expected from the description" };
+
+/** Driver tapped "Can't take": release the pledge and tell the donor kindly (the item stays with them). */
+export function markCantTake(store, runId, donorId, reason) {
+  const items = store.filter("items", (i) => i.run_id === runId && i.donor_id === donorId && i.status === "pickup_scheduled");
+  if (!items.length) return null;
+  const why = CANT_TAKE_REASONS[reason] || "it couldn't go on this run";
+  for (const i of items) markDeclined(store, i.id, why);
+  const donor = store.get("donors", donorId);
+  const names = items.map((i) => i.name).join(", ");
+  return { phone: donor.phone, text: `Your driver couldn't take your ${names} today (${why}). Thank you so much for thinking of your neighbors, and send a photo anytime you have something else to give. 💛` };
+}
+
 /** The night-before reminder for each donor on a run. */
 export function pickupReminders(store, runId) {
   const run = store.get("runs", runId);
@@ -517,12 +570,12 @@ function scheduleDropoff(store, convo, donor) {
 }
 
 /** Pledge items as drop-offs and say where to bring them. */
-function dropoffDetails(store, ids) {
+function dropoffDetails(store, ids, { alreadyPledged = false } = {}) {
   const byNp = {};
   for (const id of ids) {
     const item = store.get("items", id);
     store.update("items", id, { status: "dropoff_pledged", run_id: null, pledged_at: now().toISOString() });
-    pledge(store, item);
+    if (!alreadyPledged) pledge(store, item);
     (byNp[item.nonprofit_id] ||= []).push(item.name);
   }
   const where = Object.entries(byNp).map(([npId, names]) => {
@@ -575,7 +628,7 @@ export function markDelivered(store, itemId, { notify = true } = {}) {
 export function markDeclined(store, itemId, reason = "") {
   const item = store.get("items", itemId);
   if (!item) return null;
-  if (item.need_id && ["pickup_scheduled", "dropoff_pledged", "picked_up"].includes(item.status)) {
+  if (item.need_id && ["pickup_scheduled", "dropoff_pledged", "picked_up", "not_found", "at_hub", "out_for_delivery"].includes(item.status)) {
     const need = store.get("needs", item.need_id);
     store.update("needs", need.id, { qty_pledged: Math.max(0, need.qty_pledged - (item.quantity || 1)) });
   }

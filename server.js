@@ -7,12 +7,13 @@ import { seed, EXAMPLE_NONPROFITS, ZONE_SETTINGS } from "./src/seed.js";
 import { ZONE_DEFAULTS, newRun, unitsFor } from "./src/runs.js";
 import { now } from "./src/time.js";
 import { DROPOFF_SITES } from "./src/dropoff_sites.js";
-import { handleInbound, markDelivered, markDeclined, nextRun, adminResolveInquiry, tooBigForPickup, pickupReminders } from "./src/flow.js";
+import { handleInbound, markDelivered, markDeclined, nextRun, adminResolveInquiry, tooBigForPickup, pickupReminders, markNotFound, markCantTake, CANT_TAKE_REASONS, publicUrl } from "./src/flow.js";
 import { classify, aiEnabled, guessSize } from "./src/classify.js";
 import { matchItem, driveProgress, inquiryEmail } from "./src/match.js";
 import { CATEGORIES } from "./src/categories.js";
 import { sendSms, fetchTwilioMedia, validTwilioRequest, twiml, twilioEnabled } from "./src/sms.js";
 import * as views from "./src/views.js";
+import * as driver from "./src/driver.js";
 
 export function createApp(store = new Store()) {
   if (!store.all("zones").length) seed(store);
@@ -154,6 +155,43 @@ export function createApp(store = new Store()) {
   });
   app.get("/api/sim/log", (req, res) => res.json({ log: store.find("conversations", (c) => c.phone === req.query.phone)?.log || [] }));
 
+  // ---------------- Driver link (no admin password; one run; expires after the run date) ----------------
+  const openRun = (req, res) => {
+    const link = driver.openDriverLink(store, req.params.runId, req.params.token);
+    if (link.status) {
+      res.status(link.status).send(views.layout("Driver link", `<h1>${link.status === 410 ? "This driver link has expired" : "Driver link not found"}</h1><p>Ask your coordinator for this week's link.</p>`, { nav: false }));
+      return null;
+    }
+    return link;
+  };
+  app.get("/driver/:runId/:token", (req, res) => {
+    const link = openRun(req, res);
+    if (!link) return;
+    const stops = driver.driverStops(store, link.run);
+    res.send(views.driverPage({ run: link.run, zone: link.zone, stops, mapsUrl: driver.routeUrl(store, link.run, link.zone, stops), base: driver.driverPath(link.run), reasons: CANT_TAKE_REASONS }));
+  });
+  app.post("/driver/:runId/:token/stops/:donorId/:action", async (req, res) => {
+    const link = openRun(req, res);
+    if (!link) return;
+    const { run } = link;
+    const { donorId, action } = req.params;
+    if (!store.filter("items", (i) => i.run_id === run.id && i.donor_id === donorId).length) return res.status(404).send("not on this run");
+    const note = {
+      picked_up: () => driver.pickedUp(store, run, donorId),
+      not_found: () => markNotFound(store, run.id, donorId),
+      cant_take: () => markCantTake(store, run.id, donorId, req.body.reason),
+      on_my_way: () => driver.onMyWay(store, run, donorId),
+    }[action]?.();
+    if (note) await sendSms(store, note.phone, note.text, { kind: `driver_${action}` });
+    res.redirect(`${driver.driverPath(run)}#stop-${donorId}`);
+  });
+  app.post("/driver/:runId/:token/unloaded", (req, res) => {
+    const link = openRun(req, res);
+    if (!link) return;
+    if (link.zone.delivery_model === "hub") driver.unloadedAtHub(store, link.run);
+    res.redirect(`${driver.driverPath(link.run)}?unloaded=1`);
+  });
+
   // ---------------- Coordinator (admin) ----------------
   const admin = express.Router();
   admin.use(basicAuth);
@@ -161,7 +199,7 @@ export function createApp(store = new Store()) {
   admin.get("/runs/:id", (req, res) => {
     const run = store.get("runs", req.params.id);
     if (!run) return res.status(404).send("not found");
-    res.send(views.routeSheet({ store, run }));
+    res.send(views.routeSheet({ store, run, driverUrl: `${publicUrl()}${driver.driverPath(run)}` }));
   });
   admin.post("/runs/:id/remind", async (req, res) => {
     if (!store.get("runs", req.params.id)) return res.status(404).send("not found");

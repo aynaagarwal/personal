@@ -143,6 +143,10 @@ const STATUS_LABEL = {
   pickup_scheduled: "Pickup scheduled",
   dropoff_pledged: "Drop-off pledged",
   picked_up: "Picked up",
+  not_found: "Not found at pickup",
+  at_hub: "At hub",
+  out_for_delivery: "Out for delivery",
+  pledge_expired: "Drop-off pledge expired",
   delivered: "Delivered",
   declined: "Declined",
   info_only: "Not accepted / recycle",
@@ -256,7 +260,34 @@ export function adminPage({ store, drives, aiOn, twilioOn }) {
   );
 }
 
-export function routeSheet({ store, run }) {
+const REASON_LABEL = { wet: "Wet", stained: "Stained", broken: "Broken", not_as_described: "Not as described" };
+const SIZE_LABEL = { bag: "bag", box: "box", small_furniture: "small furniture", large: "large" };
+
+export function driverPage({ run, zone, stops, mapsUrl, base, reasons }) {
+  const hub = zone.delivery_model === "hub";
+  const done = (st) => st.items.every((i) => i.status !== "pickup_scheduled");
+  return layout(
+    "Driver",
+    `<h1>${esc(zone.name)} pickup</h1>
+    <p class="lead">${fmtDate(run.date)} · ${esc(run.window.replace(/^\w+ /, ""))} · ${stops.length} stop${stops.length === 1 ? "" : "s"}</p>
+    <p><a class="btn" href="${esc(mapsUrl)}" target="_blank" rel="noopener">Open route in Google Maps</a></p>
+    <p class="small">${hub ? `Route ends at the hub: <strong>${esc(zone.hub?.name)}</strong>, ${esc(zone.hub?.address)}. ${esc(zone.hub?.access_notes || "")}` : "Route ends at the nonprofits listed on each item."}</p>
+    <ol class="stops driver">${stops.map((st) => `<li id="stop-${esc(st.donor_id)}" class="${done(st) ? "muted" : ""}">
+      <strong>${esc(st.name)}</strong> · ${esc(st.street)}${st.apt ? ` · <strong>${esc(st.apt)}</strong>` : ""}${st.handoff ? ' <span class="tag">🤝 hand-off</span>' : ""}
+      <ul>${st.items.map((i) => `<li>${i.quantity > 1 ? `${i.quantity} × ` : ""}${esc(i.name)} <span class="small muted">${esc(SIZE_LABEL[i.size] || "")} · ${esc(STATUS_LABEL[i.status] || i.status)}</span></li>`).join("")}</ul>
+      ${st.items.some((i) => i.status === "pickup_scheduled") ? `<div class="actions">
+        ${st.handoff ? `<form method="post" action="${base}/stops/${esc(st.donor_id)}/on_my_way"><button>On my way</button></form>` : ""}
+        <form method="post" action="${base}/stops/${esc(st.donor_id)}/picked_up"><button class="btn">Picked up</button></form>
+        <form method="post" action="${base}/stops/${esc(st.donor_id)}/not_found"><button>Not found</button></form>
+        <form method="post" action="${base}/stops/${esc(st.donor_id)}/cant_take"><select name="reason" aria-label="Reason">${Object.keys(reasons).map((k) => `<option value="${k}">${esc(REASON_LABEL[k] || k)}</option>`).join("")}</select><button>Can't take</button></form>
+      </div>` : ""}
+    </li>`).join("") || '<li class="muted">No stops yet.</li>'}</ol>
+    ${hub ? `<form method="post" action="${base}/unloaded"><button class="btn">Unloaded at hub</button></form><p class="small muted">Tap when everything you picked up is at the hub.</p>` : ""}`,
+    { nav: false },
+  );
+}
+
+export function routeSheet({ store, run, driverUrl = "" }) {
   const zone = store.get("zones", run.zone_id);
   const items = store.filter("items", (i) => i.run_id === run.id);
   const byDonor = {};
@@ -270,7 +301,9 @@ export function routeSheet({ store, run }) {
 
   return layout(
     "Route sheet",
-    `<p class="noprint"><a href="/admin">← Dashboard</a> · <a href="#" onclick="print()">Print</a> · <a href="${mapsUrl}" target="_blank" rel="noopener">Open route in Google Maps</a></p>
+    `<p class="noprint"><a href="/admin">← Dashboard</a> · <a href="#" onclick="print()">Print</a> · <a href="${mapsUrl}" target="_blank" rel="noopener">Open route in Google Maps</a>
+    · <button type="button" onclick="navigator.clipboard.writeText(${esc(JSON.stringify(driverUrl))}).then(()=>this.textContent='Copied!')">Copy driver link</button></p>
+    <p class="noprint small muted">The driver link shows only this run, needs no password and stops working after 11:59pm on ${fmtDate(run.date)}.</p>
     <h1>${esc(zone.name)} pickup — ${fmtDate(run.date)}</h1>
     <p>${esc(run.window)} · ${stops.length} stop${stops.length === 1 ? "" : "s"} · ${items.length} items · Volunteers: ${vols.map((v) => `${esc(v.name)} (${esc(v.phone)})`).join(", ") || "<span class=warn>unassigned</span>"}</p>
     <p class="small">${esc(zone.pickup_instructions)}</p>
