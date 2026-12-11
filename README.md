@@ -32,8 +32,9 @@ Bot:   • 3 × kids winter coats: ✅ Brooklyn Family Shelter needs this: "Wint
 Donor: Ana
 Bot:   Thanks, Ana!
        How should it get there?
-       1 = Volunteer stoop pickup Sat 9am–12pm
-       2 = I'll drop it off myself
+       1 = Volunteer stoop pickup. We pick up once a week for now: Saturday mornings (9am–12pm), this week or next.
+       2 = Drop it off yourself, whenever suits you during their hours (Mon–Fri 10am–4pm).
+       Plans change? Text PICKUP or DROPOFF anytime to switch.
 Donor: 1
 Bot:   What's your street address (and apt #)?
 Donor: 412 5th Ave Apt 2
@@ -59,12 +60,13 @@ How the flow is designed:
 - **Items are matched to needs first.** Open needs in the same zone come first, then drives, then urgent and least-filled needs. When no nonprofit asked for an item, it goes to a **fallback drop-off site in the donor's own neighborhood** that takes that kind of item (`src/dropoff_sites.js`, drawn from the "NYC Donation Collection List" doc: Housing Works, Big Reuse, Little Essentials, Brooklyn Book Bodega, CHiPS, St. Mary's, Sean Casey, Cathedral Community Cares, ACC Manhattan, the Bowery Mission, Career Gear, Animal Haven, the Family Justice Centers, plus citywide New York Cares Coat Drive and Materials for the Arts). Sites can prefer, require or exclude item words (kids' books, office tech only, no pillows). Worn textiles go to the neighborhood's Greenmarket textile collection. If nothing real fits, the donor is told we couldn't find a place and is encouraged to try a local Buy Nothing group or ask neighbors before disposing of it.
 - **Items partners won't take get a useful answer**: car seats, cribs, mattresses, large appliances and hazardous waste each get a specific reason and a better place to take them.
 - **Zip codes outside the pilot** go on a waitlist, which shows you where to expand next.
+- **Pickup or drop-off, and either can change.** The choice says plainly that volunteer pickups happen once a week for now (Saturday mornings; Wednesdays in SoHo) and that drop-off works any time during the place's hours. Asking for another day ("can you come Sunday?") gets that explanation and an offer of drop-off; "not sure" gets both options explained. If neither pickup date works, the donor is pointed to DROPOFF. After booking, `DROPOFF` moves a scheduled pickup to drop-off and `PICKUP` moves a drop-off pledge onto a pickup (large items stay drop-offs), without double-counting the pledge.
 - **Donors choose the week.** After pickup (and an address), the donor picks one of the next two runs that are still open and have room. If only one is open, it's booked without asking. A run closes at the zone's signup cutoff (Thursday 8pm for Saturday zones, Monday 8pm for SoHo, New York time).
 - **Runs fill by size, not just stops.** Each item gets a size (`bag`, `box`, `small_furniture`, `large`); bags and boxes count 1 unit, small furniture 4. A run holds `capacity_units` (30) and 15 stops. Size is folded into the one follow-up question when it matters. Large items get drop-off only while the zone's `pickup_allows_large` is false.
 - **Missed pickups and hand-offs.** If the driver marks a stop **Not found**, the donor can reply 1 to move to next week or 2 to drop it off. **Can't take** (wet, stained, broken, not as described) releases the pledge with a kind text. Hand-off stops (HANDOFF, or any SoHo business) get an "about 10 minutes away" text when the driver taps **On my way**.
 - **Quiet drop-offs.** A drop-off pledge with no DONE gets one reminder (address and hours) after 2 days; after 7 days it's released (`pledge_expired`) with one "no worries" text. This runs hourly and on each dashboard load.
 - **Volunteers confirm by text.** Drivers reply YES or NO to "confirm your pickup"; NO frees the spot. Backups who said they're on call get "Reply YES to take the spot" and the first YES joins. These replies are handled before the donor conversation.
-- Keywords: `NEW` starts over, `DONE` confirms a drop-off, `SKIP` moves a pickup to next week, `HANDOFF` asks the driver to text before arriving, `YES` / `OTHER` answer a close match, `HELP`, `STOP`.
+- Keywords: `NEW` starts over, `DONE` confirms a drop-off, `SKIP` moves a pickup to next week, `PICKUP` / `DROPOFF` switch how it gets there, `HANDOFF` asks the driver to text before arriving, `YES` / `OTHER` answer a close match, `HELP`, `STOP`.
 
 ### Item statuses
 
