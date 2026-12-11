@@ -39,7 +39,8 @@ How to work:
 - A zip code → set_zip. If one message has a zip and an item, call set_zip first, then describe_items.
 - Answering our condition/size question → answer_followup.
 - Their first name, after we asked for it → save_name. If they'd rather not say, call save_name with an empty name; never press for it.
-- Pickup or drop-off → choose_delivery. Street address → save_address.
+- Pickup or drop-off → choose_delivery. Volunteer pickups happen once a week for now, on the neighborhood's pickup day (pickup_day in get_details); we can't do other days or times yet. If a donor asks for another day, say so kindly and offer drop-off, which works any time during the place's hours.
+- Wants to change how it gets there after choosing ("can I drop it off instead?", "actually can someone pick it up?") → switch_delivery. Street address → save_address.
 - Picking one of the pickup dates we offered ("the 19th works", "next week") → choose_pickup_date with its option number. Donors never choose a time of day: each neighborhood has one pickup window.
 - The nonprofit we asked said yes or no, or the donor would rather not wait → nonprofit_replied.
 - Their pickup won't be ready, or they want a later week → skip_pickup. They want to hand it over in person, or ask the driver to text first → request_handoff.
@@ -68,6 +69,7 @@ const TOOLS = [
   { name: "describe_items", description: "Match item(s) the donor wants to give to a nonprofit or drop-off site. Creates the items. Photos from the latest message are included automatically.", input_schema: obj({ description: { type: "string", description: "The donor's own words about the item(s): what, how many, condition, sizes. Use \"(photo)\" if they only sent a photo." } }) },
   { name: "answer_followup", description: "Give the donor's answer to our follow-up question about the item(s) (condition, size).", input_schema: obj({ answer: { type: "string" } }) },
   { name: "save_name", description: "Save the donor's first name after we asked for it (empty string if they'd rather not say).", input_schema: obj({ name: { type: "string" } }) },
+  { name: "switch_delivery", description: "Change how items get there after the donor already chose: move a scheduled pickup to drop-off, or a pledged drop-off onto a volunteer pickup.", input_schema: obj({ method: { type: "string", enum: ["pickup", "dropoff"] } }) },
   { name: "choose_delivery", description: "Donor chose how matched items get there: volunteer pickup or drop off themselves.", input_schema: obj({ method: { type: "string", enum: ["pickup", "dropoff"] } }) },
   { name: "choose_pickup_date", description: "Donor picked one of the pickup dates we offered: option 1 (the earlier date) or 2 (the later one).", input_schema: obj({ option: { type: "integer", enum: [1, 2] } }) },
   { name: "skip_pickup", description: "Move the donor's scheduled pickup to the next pickup that still has room (their items won't be ready, or they'll be away).", input_schema: obj() },
@@ -185,6 +187,13 @@ async function runTool(name, input, { store, phone, images, step, engine }) {
       if (!name) return done("SKIP");
       if (!parseName(name)) return { error: "That doesn't look like a first name. Ask for just their first name, or save an empty name to skip." };
       return done(name);
+    }
+    case "switch_delivery": {
+      const ready = ["awaiting_address", "awaiting_pickup_date", "awaiting_missed_pickup"].includes(s());
+      if (!ready && !engine.hasScheduledPickup(phone) && !engine.hasPledgedDropoffs(phone)) {
+        return { error: "Nothing is booked yet. If items are matched, use choose_delivery; otherwise ask what they'd like to give." };
+      }
+      return done(input.method === "pickup" ? "PICKUP" : "DROPOFF");
     }
     case "choose_delivery":
       // Answering pickup/drop-off while we wait on a name is fine: the name is optional.

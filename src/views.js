@@ -75,8 +75,8 @@ export function giveForm({ zones, error }) {
       <label>First name <span class="muted">(optional, so your driver and the nonprofit know who to thank)</span><input name="first_name" autocomplete="given-name"></label>
       <label>Mobile number <span class="muted">(for pickup reminders and to tell you where it went)</span><input name="phone" type="tel" required placeholder="(917) 555-0123"></label>
       <fieldset><legend>How should it get there?</legend>
-        <label class="inline"><input type="radio" name="delivery" value="pickup" checked> Volunteer pickup on our next neighborhood pickup day</label>
-        <label class="inline"><input type="radio" name="delivery" value="dropoff"> I'll drop it off myself</label>
+        <label class="inline"><input type="radio" name="delivery" value="pickup" checked> Volunteer pickup <span class="muted">(once a week for now: Saturday mornings in Park Slope, Prospect Heights and the Upper West Side; Wednesdays in SoHo)</span></label>
+        <label class="inline"><input type="radio" name="delivery" value="dropoff"> I'll drop it off myself <span class="muted">(any time during the nonprofit's hours)</span></label>
       </fieldset>
       <label>Street address + apt <span class="muted">(pickup only — shared only with your volunteer)</span><input name="address" placeholder="123 7th Ave, Apt 4B"></label>
       <button class="btn" type="submit">Find where it's needed</button>

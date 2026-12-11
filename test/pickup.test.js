@@ -669,3 +669,93 @@ test("parseName keeps names and rejects items and replies", () => {
   assert.equal(parseName("jean-luc"), "Jean-Luc");
   for (const no of ["kids winter coats", "1", "yes", "pickup", "2 coats", "sure thing"]) assert.equal(parseName(no), null, no);
 });
+
+// --- Pickup or drop-off: schedule and switching ----------------------------------
+
+async function matched(phone, zip = "11215") {
+  await say(phone, zip);
+  await say(phone, zip === "10012" ? "box of kids books like new" : "2 kids winter coats, good");
+  return say(phone, "SKIP"); // skip the name question
+}
+
+test("the choice says pickups are weekly on Saturday mornings and drop-off fits their hours", async () => {
+  const r = await matched("sim:f1");
+  assert.match(r, /1 = Volunteer stoop pickup\. We pick up once a week for now: Saturday mornings \(9am–12pm\), this week or next\./);
+  assert.match(r, /2 = Drop it off yourself, whenever suits you during their hours \(Mon–Fri 10am–4pm\)\./);
+  assert.match(r, /Text PICKUP or DROPOFF anytime to switch/);
+  assert.match(await matched("sim:f2", "10012"), /once a week for now: Wednesdays \(10am–2pm\)/);
+});
+
+test("asking for another day explains the weekly pickup and offers drop-off", async () => {
+  await matched("sim:f3");
+  let r = await say("sim:f3", "can someone come sunday afternoon instead?");
+  assert.match(r, /only happen once a week for now, on Saturday mornings/);
+  assert.match(r, /reply 2/);
+  assert.equal(stateOf("sim:f3"), "awaiting_delivery", "still waiting on the choice");
+  assert.equal(itemsOf("sim:f3").length, 1, "not taken as a new item");
+  r = await say("sim:f3", "not sure, which is easier?");
+  assert.match(r, /choose this week or next/);
+  r = await say("sim:f3", "I can't do saturdays");
+  assert.match(r, /can't do other days/);
+});
+
+test("neither pickup date works → offer drop-off, and DROPOFF takes it", async () => {
+  await matched("sim:f4");
+  await say("sim:f4", "1");
+  await say("sim:f4", "412 5th Ave");
+  let r = await say("sim:f4", "neither works for me");
+  assert.match(r, /so these are the next two/);
+  assert.match(r, /DROPOFF/);
+  r = await say("sim:f4", "DROPOFF");
+  assert.match(r, /Here's where to bring it/);
+  assert.equal(itemsOf("sim:f4")[0].status, "dropoff_pledged");
+});
+
+test("DROPOFF after booking moves the pickup to drop-off without double-pledging", async () => {
+  await coatsReady("sim:f5");
+  let r = await say("sim:f5", "1");
+  assert.match(r, /DROPOFF to bring it yourself/);
+  const item = itemsOf("sim:f5")[0];
+  const pledged = store.get("needs", item.need_id).qty_pledged;
+  r = await say("sim:f5", "dropoff");
+  assert.match(r, /you're off the Sat, Dec 12 pickup/);
+  assert.match(r, /Text PICKUP/);
+  const after = store.get("items", item.id);
+  assert.equal(after.status, "dropoff_pledged");
+  assert.equal(after.run_id, null);
+  assert.equal(store.get("needs", item.need_id).qty_pledged, pledged);
+});
+
+test("PICKUP after a drop-off pledge books a pickup and keeps the pledge count right", async () => {
+  await matched("sim:f6");
+  await say("sim:f6", "2");
+  const item = itemsOf("sim:f6")[0];
+  const pledged = store.get("needs", item.need_id).qty_pledged;
+  let r = await say("sim:f6", "PICKUP");
+  assert.match(r, /street address/);
+  await say("sim:f6", "412 5th Ave");
+  r = await say("sim:f6", "2");
+  assert.match(r, /Sat, Dec 19 pickup/);
+  assert.equal(store.get("items", item.id).status, "pickup_scheduled");
+  assert.equal(store.get("needs", item.need_id).qty_pledged, pledged, "released then pledged again");
+  // The drop-off reminder no longer applies.
+  const { sweep } = await import("../src/sweep.js");
+  assert.deepEqual(sweep(store, new Date("2026-12-12T17:00:00Z")), []);
+});
+
+test("PICKUP or DROPOFF with nothing to move says so", async () => {
+  await say("sim:f7", "11215");
+  assert.match(await say("sim:f7", "PICKUP"), /don't have anything waiting/);
+  await coatsReady("sim:f8");
+  await say("sim:f8", "1");
+  assert.match(await say("sim:f8", "PICKUP"), /already on the Sat, Dec 12 pickup/);
+});
+
+test("a large item stays a drop-off when the donor texts PICKUP", async () => {
+  await say("sim:f9", "11215");
+  await say("sim:f9", "dresser, good condition");
+  await say("sim:f9", "SKIP");
+  await say("sim:f9", "2");
+  assert.match(await say("sim:f9", "PICKUP"), /too big/);
+  assert.equal(itemsOf("sim:f9")[0].status, "dropoff_pledged");
+});

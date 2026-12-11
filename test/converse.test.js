@@ -231,3 +231,16 @@ test("choose_delivery works while we wait on a name (the name is optional)", asy
   const claude = fakeClaude([calls(["choose_delivery", { method: "dropoff" }]), (req) => says(JSON.parse(req.messages.at(-1).content[0].content).reply)()]);
   assert.match(await say("sim:g8", "I'll just drop them off", claude), /Here's where to bring it/);
 });
+
+test("switch_delivery needs something booked, then moves a pickup to drop-off", async () => {
+  await say("sim:g9", "11215", null);
+  let claude = fakeClaude([calls(["switch_delivery", { method: "dropoff" }]), says("What would you like to give?")]);
+  await say("sim:g9", "actually I'll drop it off", claude);
+  assert.match(toolError(claude), /Nothing is booked yet/);
+
+  await toDateChoice("sim:g9");
+  await say("sim:g9", "1", null);
+  claude = fakeClaude([calls(["switch_delivery", { method: "dropoff" }]), (req) => says(JSON.parse(req.messages.at(-1).content[0].content).reply)()]);
+  assert.match(await say("sim:g9", "something came up saturday, can I just bring them in?", claude), /Here's where to bring it/);
+  assert.equal(store.find("items", (i) => i.donor_id).status, "dropoff_pledged");
+});
