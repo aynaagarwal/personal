@@ -3,6 +3,7 @@ import { CATEGORIES, CONDITIONS } from "./categories.js";
 import { BRAND, pickupSchedule } from "./flow.js";
 import { remaining, inquiryEmail } from "./match.js";
 import { runLoad } from "./runs.js";
+import { nextOpenings, fmtSlot } from "./hours.js";
 
 export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -122,7 +123,7 @@ const STATUS_LABEL = {
   dropoff_pledged: "Drop-off pledged",
   picked_up: "Picked up",
   not_found: "Not found at pickup",
-  at_hub: "At hub",
+  at_hub: "At your place",
   out_for_delivery: "Out for delivery",
   pledge_expired: "Drop-off pledge expired",
   delivered: "Delivered",
@@ -131,7 +132,7 @@ const STATUS_LABEL = {
   inquiry: "Waiting on nonprofit",
 };
 
-export function adminPage({ store, drives, aiOn, twilioOn, expected = [], requests = [] }) {
+export function adminPage({ store, drives, aiOn, twilioOn, expected = [], requests = [], settings = {} }) {
   const zones = store.all("zones");
   const items = [...store.all("items")].sort((a, b) => b.created_at.localeCompare(a.created_at));
   const runs = [...store.filter("runs", (r) => r.status !== "cancelled")].sort((a, b) => a.date.localeCompare(b.date));
@@ -151,12 +152,20 @@ export function adminPage({ store, drives, aiOn, twilioOn, expected = [], reques
       <div><b>${donors.filter((d) => d.waitlist).length}</b><span>waitlist (other zips)</span></div>
       <div><b>${items.length}</b><span>items offered</span></div>
       <div><b>${items.length ? Math.round((accepted / items.length) * 100) : 0}%</b><span>matched to a partner</span></div>
-      <div><b><a href="/admin/deliveries">${items.filter((i) => ["at_hub", "out_for_delivery"].includes(i.status)).length}</a></b><span>at the hub / out for delivery</span></div>
+      <div><b><a href="/admin/deliveries">${items.filter((i) => ["at_hub", "out_for_delivery"].includes(i.status)).length}</a></b><span>at your place / out for delivery</span></div>
       <div><b>${delivered}</b><span>items delivered</span></div>
       <div><b>${repeat}</b><span>repeat donors</span></div>
     </div>
 
     <h2>Drives</h2>${driveCards(drives) || '<p class="muted">No drives yet.</p>'}
+
+    <h2 id="home-base">Your home base</h2>
+    <form method="post" action="/admin/settings" class="form inline-form">
+      <input name="home_address" size="50" value="${esc(settings.home_address || "")}" placeholder="Your street address (only you see this)">
+      <button>Save</button>
+    </form>
+    <p class="small muted">After a pickup, items for places that are open that day get dropped off on the way; everything else waits here for a weekday delivery. ${settings.home_address ? "" : '<span class="warn">Add it so the driver route ends at your place.</span>'}</p>
+    ${hoursFlags(store)}
 
     <h2>Upcoming pickup runs</h2>
     <table><thead><tr><th>Zone</th><th>Date</th><th>Stops</th><th>Load</th><th></th></tr></thead><tbody>
@@ -248,18 +257,35 @@ export function adminPage({ store, drives, aiOn, twilioOn, expected = [], reques
   );
 }
 
+/** Places whose hours need a phone call before you plan a delivery. */
+function hoursFlags(store) {
+  const flagged = store.filter("nonprofits", (n) => n.needs_appointment || n.hours_unclear);
+  if (!flagged.length) return "";
+  return `<details><summary class="warn">⚠️ ${flagged.length} place${flagged.length === 1 ? "" : "s"} need a call before delivering (by appointment, or hours unclear)</summary>
+    <ul class="small">${flagged.map((n) => `<li><strong>${esc(n.name)}</strong>: ${esc(n.dropoff_hours || "no hours listed")} ${n.needs_appointment ? '<span class="tag">call first</span>' : ""}${n.hours_unclear ? '<span class="tag">hours unclear</span>' : ""}${n.phone ? ` · ${esc(n.phone)}` : ""}</li>`).join("")}</ul></details>`;
+}
+
+/** Next open times, or "Call first" when an appointment is needed. */
+function whenOpen(np) {
+  const next = nextOpenings(np);
+  const call = np.needs_appointment ? `<strong class="warn">Call first${np.phone ? `: ${esc(np.phone)}` : ""}</strong>` : "";
+  const unclear = np.hours_unclear ? ' <span class="tag">hours unclear, confirm</span>' : "";
+  return `${call}${call && next.length ? "<br>" : ""}${next.length ? `Next open: ${next.map(esc).join(" · ")}` : call ? "" : esc(np.dropoff_hours || "call ahead")}${unclear}`;
+}
+
 const REASON_LABEL = { wet: "Wet", stained: "Stained", broken: "Broken", not_as_described: "Not as described" };
 const SIZE_LABEL = { bag: "bag", box: "box", small_furniture: "small furniture", large: "large" };
 
-export function driverPage({ run, zone, stops, mapsUrl, base, reasons }) {
-  const hub = zone.delivery_model === "hub";
+export function driverPage({ run, zone, stops, mapsUrl, base, reasons, destinations = { today: [], home: [] }, homeAddress = "" }) {
+  const picked = (items) => items.filter((i) => i.status === "picked_up").length;
+  const homeLeft = destinations.home.filter((i) => i.status === "picked_up").length;
   const done = (st) => st.items.every((i) => i.status !== "pickup_scheduled");
   return layout(
     "Driver",
     `<h1>${esc(zone.name)} pickup</h1>
     <p class="lead">${fmtDate(run.date)} · ${esc(run.window.replace(/^\w+ /, ""))} · ${stops.length} stop${stops.length === 1 ? "" : "s"}</p>
     <p><a class="btn" href="${esc(mapsUrl)}" target="_blank" rel="noopener">Open route in Google Maps</a></p>
-    <p class="small">${hub ? `Route ends at the hub: <strong>${esc(zone.hub?.name)}</strong>, ${esc(zone.hub?.address)}. ${esc(zone.hub?.access_notes || "")}` : "Route ends at the nonprofits listed on each item."}</p>
+    <p class="small">${destinations.today.length ? `After the stops: drop off at ${destinations.today.map((d) => esc(d.nonprofit.name)).join(", ")} (open today), then ` : "After the stops, "}${destinations.home.length ? `head home${homeAddress ? ` (${esc(homeAddress)})` : ' <span class="warn">(add your home address on the dashboard)</span>'} with the rest for weekday delivery.` : "you're done."}</p>
     <ol class="stops driver">${stops.map((st) => `<li id="stop-${esc(st.donor_id)}" class="${done(st) ? "muted" : ""}">
       <strong>${esc(st.name)}</strong> · ${esc(st.street)}${st.apt ? ` · <strong>${esc(st.apt)}</strong>` : ""}${st.handoff ? ' <span class="tag">🤝 hand-off</span>' : ""}
       <ul>${st.items.map((i) => `<li>${i.quantity > 1 ? `${i.quantity} × ` : ""}${esc(i.name)} <span class="small muted">${esc(SIZE_LABEL[i.size] || "")} · ${esc(STATUS_LABEL[i.status] || i.status)}</span></li>`).join("")}</ul>
@@ -270,12 +296,19 @@ export function driverPage({ run, zone, stops, mapsUrl, base, reasons }) {
         <form method="post" action="${base}/stops/${esc(st.donor_id)}/cant_take"><select name="reason" aria-label="Reason">${Object.keys(reasons).map((k) => `<option value="${k}">${esc(REASON_LABEL[k] || k)}</option>`).join("")}</select><button>Can't take</button></form>
       </div>` : ""}
     </li>`).join("") || '<li class="muted">No stops yet.</li>'}</ol>
-    ${hub ? `<form method="post" action="${base}/unloaded"><button class="btn">Unloaded at hub</button></form><p class="small muted">Tap when everything you picked up is at the hub.</p>` : ""}`,
+    ${destinations.today.length ? `<h2>Drop off today</h2>${destinations.today.map((d) => `<section class="card" id="deliver-${esc(d.nonprofit.id)}">
+      <h3>${esc(d.nonprofit.name)}</h3>
+      <p class="small">${esc(d.nonprofit.address || "")} · open today ${esc(d.hours)}${d.nonprofit.phone ? ` · ${esc(d.nonprofit.phone)}` : ""}</p>
+      <ul>${d.items.map((i) => `<li>${i.quantity > 1 ? `${i.quantity} × ` : ""}${esc(i.name)} <span class="small muted">${esc(STATUS_LABEL[i.status] || i.status)}</span></li>`).join("")}</ul>
+      ${picked(d.items) ? `<form method="post" action="${base}/deliver/${esc(d.nonprofit.id)}"><button class="btn">Delivered here</button></form><p class="small muted">Each donor gets their thank-you text.</p>` : ""}
+    </section>`).join("")}` : ""}
+    ${destinations.home.length ? `<h2>Take home</h2><p class="small">${destinations.home.length} item${destinations.home.length === 1 ? "" : "s"} for places that aren't open today. They'll show up on the deliveries page for a weekday drop-off.</p>
+    ${homeLeft ? `<form method="post" action="${base}/unloaded"><button class="btn">Dropped off at home</button></form>` : ""}` : ""}`,
     { nav: false },
   );
 }
 
-export function routeSheet({ store, run, driverUrl = "" }) {
+export function routeSheet({ store, run, driverUrl = "", sameDay = [], homeAddress = "" }) {
   const zone = store.get("zones", run.zone_id);
   const items = store.filter("items", (i) => i.run_id === run.id);
   const byDonor = {};
@@ -284,7 +317,7 @@ export function routeSheet({ store, run, driverUrl = "" }) {
     .map(([donorId, its]) => ({ donor: store.get("donors", donorId), items: its }))
     .sort((a, b) => `${a.donor.zip}${a.donor.address}`.localeCompare(`${b.donor.zip}${b.donor.address}`));
   const destinations = [...new Set(items.map((i) => i.nonprofit_id))].map((id) => store.get("nonprofits", id)).filter(Boolean);
-  const mapsUrl = "https://www.google.com/maps/dir/" + [...stops.map((s) => s.donor.address), ...destinations.map((d) => d.address)].map((a) => encodeURIComponent(a || "")).join("/");
+  const mapsUrl = "https://www.google.com/maps/dir/" + [...stops.map((s) => s.donor.address), ...destinations.filter((d) => sameDay.includes(d.id)).map((d) => d.address), ...(homeAddress ? [homeAddress] : [])].map((a) => encodeURIComponent(a || "")).join("/");
 
   return layout(
     "Route sheet",
@@ -336,18 +369,19 @@ export function askPage({ item, nonprofit, email, smsNumber }) {
   );
 }
 
-export function deliveriesPage({ groups }) {
+export function deliveriesPage({ groups, homeAddress = "" }) {
   const total = groups.reduce((s, g) => s + g.items.length, 0);
   return layout(
     "Deliveries",
-    `<h1>Hub deliveries</h1>
-    <p class="lead">Items unloaded at the hub after Saturday pickups, grouped by nonprofit. Sort and check them Sunday/Monday, then deliver Tuesday–Thursday during each nonprofit's receiving hours.</p>
-    ${total ? "" : '<p class="muted">Nothing at the hub right now. Items show up here once a driver taps "Unloaded at hub".</p>'}
+    `<h1>Weekday deliveries</h1>
+    <p class="lead">Items waiting at your place after a pickup, grouped by where they're going. Check them over, then drop each batch off during that place's receiving hours.</p>
+    ${homeAddress && total ? `<p class="small muted">Directions start from ${esc(homeAddress)}.</p>` : ""}
+    ${total ? "" : '<p class="muted">Nothing waiting at your place. Items show up here once you tap "Dropped off at home" on the driver link.</p>'}
     ${groups
       .map(
         ({ nonprofit: np, items, out }) => `<section class="card">
       <h2>${esc(np.name)} <span class="small muted">${items.length} item${items.length === 1 ? "" : "s"}${out ? " · out for delivery" : ""}</span></h2>
-      <p class="small">${esc(np.address || "No address on file")}<br>Receiving hours: ${esc(np.dropoff_hours || "call ahead")}${np.phone ? ` · ${esc(np.phone)}` : ""}</p>
+      <p class="small">${esc(np.address || "No address on file")}${np.phone ? ` · ${esc(np.phone)}` : ""}${np.address ? ` · <a href="https://www.google.com/maps/dir/${encodeURIComponent(homeAddress || "")}/${encodeURIComponent(np.address)}" target="_blank" rel="noopener">Directions</a>` : ""}<br>${whenOpen(np)}</p>
       <table><thead><tr><th>Item</th><th>Qty</th><th>Condition</th><th>Size</th><th>Fills</th><th>Status</th><th></th></tr></thead><tbody>
       ${items
         .map(

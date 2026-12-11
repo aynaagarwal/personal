@@ -4,7 +4,6 @@ import { now, todayNY, nextDow, cutoffPassed } from "./time.js";
 
 /** Coordination settings every zone has; a zone can override any of them. */
 export const ZONE_DEFAULTS = {
-  delivery_model: "hub", // "hub": pickups go to a hub, are sorted and checked, then one batched weekday delivery per nonprofit. "same_day": straight to nonprofits.
   capacity_units: 30, // per run: bag or box = 1 unit, small furniture = 4
   pickup_allows_large: false, // large furniture on pickups
 };

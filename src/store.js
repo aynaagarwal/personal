@@ -15,6 +15,7 @@ const EMPTY = () => ({
   conversations: [],
   runs: [],
   outbox: [],
+  settings: [],
 });
 
 export class Store {

@@ -18,6 +18,8 @@ import * as driver from "./src/driver.js";
 import { sweep, expectedDropoffs } from "./src/sweep.js";
 import { hubDeliveries, deliveryGroup, markOutForDelivery, markAllDelivered } from "./src/deliveries.js";
 import { todayNY } from "./src/time.js";
+import { withHours } from "./src/hours.js";
+import { getSettings, updateSettings } from "./src/settings.js";
 
 export function createApp(store = new Store()) {
   if (!store.all("zones").length) seed(store);
@@ -28,8 +30,12 @@ export function createApp(store = new Store()) {
   for (const np of store.all("nonprofits")) {
     if (np.about === undefined && known[np.id]) Object.assign(np, { about: known[np.id].about, use: known[np.id].use });
   }
-  // Older data files predate the pickup-coordination settings.
+  // Older data files have free-text hours only.
+  for (const np of store.all("nonprofits")) if (!Array.isArray(np.receiving_hours)) Object.assign(np, withHours(np));
+  // Older data files predate the pickup-coordination settings, and had a placeholder hub.
   for (const z of store.all("zones")) {
+    delete z.hub;
+    delete z.delivery_model;
     for (const [k, v] of Object.entries({ ...ZONE_DEFAULTS, ...ZONE_SETTINGS[z.id] })) if (z[k] === undefined) z[k] = v;
   }
   // The Upper West Side moved to the afternoon so one driver can cover Park Slope first.
@@ -164,7 +170,7 @@ export function createApp(store = new Store()) {
     const link = openRun(req, res);
     if (!link) return;
     const stops = driver.driverStops(store, link.run);
-    res.send(views.driverPage({ run: link.run, zone: link.zone, stops, mapsUrl: driver.routeUrl(store, link.run, link.zone, stops), base: driver.driverPath(link.run), reasons: CANT_TAKE_REASONS }));
+    res.send(views.driverPage({ run: link.run, zone: link.zone, stops, mapsUrl: driver.routeUrl(store, link.run, link.zone, stops), base: driver.driverPath(link.run), reasons: CANT_TAKE_REASONS, destinations: driver.runDestinations(store, link.run), homeAddress: getSettings(store).home_address }));
   });
   app.post("/driver/:runId/:token/stops/:donorId/:action", async (req, res) => {
     const link = openRun(req, res);
@@ -184,8 +190,14 @@ export function createApp(store = new Store()) {
   app.post("/driver/:runId/:token/unloaded", (req, res) => {
     const link = openRun(req, res);
     if (!link) return;
-    if (link.zone.delivery_model === "hub") driver.unloadedAtHub(store, link.run);
-    res.redirect(`${driver.driverPath(link.run)}?unloaded=1`);
+    driver.droppedAtHome(store, link.run);
+    res.redirect(`${driver.driverPath(link.run)}?home=1`);
+  });
+  app.post("/driver/:runId/:token/deliver/:npId", async (req, res) => {
+    const link = openRun(req, res);
+    if (!link) return;
+    for (const note of driver.deliveredToday(store, link.run, req.params.npId)) await sendSms(store, note.phone, note.text, { kind: "thank_you" });
+    res.redirect(`${driver.driverPath(link.run)}#deliver-${req.params.npId}`);
   });
 
   // ---------------- Coordinator (admin) ----------------
@@ -193,12 +205,12 @@ export function createApp(store = new Store()) {
   admin.use(basicAuth);
   admin.get("/", async (req, res) => {
     await app.locals.sweep();
-    res.send(views.adminPage({ store, drives: driveProgress(store), aiOn: aiEnabled(), twilioOn: twilioEnabled(), expected: expectedDropoffs(store), requests: availabilityRequests(store) }));
+    res.send(views.adminPage({ store, drives: driveProgress(store), aiOn: aiEnabled(), twilioOn: twilioEnabled(), settings: getSettings(store), expected: expectedDropoffs(store), requests: availabilityRequests(store) }));
   });
   admin.get("/runs/:id", (req, res) => {
     const run = store.get("runs", req.params.id);
     if (!run) return res.status(404).send("not found");
-    res.send(views.routeSheet({ store, run, driverUrl: `${publicUrl()}${driver.driverPath(run)}` }));
+    res.send(views.routeSheet({ store, run, driverUrl: `${publicUrl()}${driver.driverPath(run)}`, sameDay: driver.runDestinations(store, run).today.map((d) => d.nonprofit.id), homeAddress: getSettings(store).home_address }));
   });
   admin.post("/runs/:id/remind", async (req, res) => {
     if (!store.get("runs", req.params.id)) return res.status(404).send("not found");
@@ -211,6 +223,10 @@ export function createApp(store = new Store()) {
       store.update("items", i.id, { availability_handled_at: at });
     }
     res.redirect("/admin");
+  });
+  admin.post("/settings", (req, res) => {
+    updateSettings(store, { home_address: String(req.body.home_address || "").trim() });
+    res.redirect("/admin#home-base");
   });
   admin.post("/announce", async (req, res) => {
     const { zone_id, text } = req.body;
@@ -246,7 +262,7 @@ export function createApp(store = new Store()) {
     store.update("needs", n.id, { active: !n.active });
     res.redirect("/admin");
   });
-  admin.get("/deliveries", (req, res) => res.send(views.deliveriesPage({ groups: hubDeliveries(store) })));
+  admin.get("/deliveries", (req, res) => res.send(views.deliveriesPage({ groups: hubDeliveries(store), homeAddress: getSettings(store).home_address })));
   admin.get("/deliveries/:npId/print", (req, res) => {
     const group = deliveryGroup(store, req.params.npId);
     if (!group) return res.redirect("/admin/deliveries");

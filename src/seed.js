@@ -3,6 +3,7 @@
 // partners (and their real needs lists) before going live.
 import { Store } from "./store.js";
 import { DROPOFF_SITES } from "./dropoff_sites.js";
+import { withHours } from "./hours.js";
 import { todayNY, nextDow } from "./time.js";
 import { ZONE_DEFAULTS, ensureRuns } from "./runs.js";
 
@@ -16,15 +17,12 @@ export function nextWeekday(dow, from = null) {
 export const ZONE_SETTINGS = {
   zone_bk: {
     signup_cutoff: { dow: 4, hour: 20 }, // Thursday 8pm, New York time
-    hub: { name: "PLACEHOLDER: Park Slope hub (to be confirmed)", address: "PLACEHOLDER: hub address, Brooklyn, NY", access_notes: "PLACEHOLDER: who has the key, where to park, where to stack bags" },
   },
   zone_uws: {
     signup_cutoff: { dow: 4, hour: 20 },
-    hub: { name: "PLACEHOLDER: Upper West Side hub (to be confirmed)", address: "PLACEHOLDER: hub address, New York, NY", access_notes: "PLACEHOLDER: who has the key, where to park, where to stack bags" },
   },
   zone_soho: {
     signup_cutoff: { dow: 1, hour: 20 }, // Monday 8pm for Wednesday pickups
-    hub: { name: "PLACEHOLDER: SoHo hub (to be confirmed)", address: "PLACEHOLDER: hub address, New York, NY", access_notes: "PLACEHOLDER: who has the key, where to park, where to stack bags" },
   },
 };
 
@@ -131,10 +129,10 @@ export function seed(store) {
   ];
   zones.forEach((z) => store.insert("zones", { ...ZONE_DEFAULTS, ...ZONE_SETTINGS[z.id], ...z }));
 
-  EXAMPLE_NONPROFITS.forEach((n) => store.insert("nonprofits", { ...n }));
+  EXAMPLE_NONPROFITS.forEach((n) => store.insert("nonprofits", withHours({ ...n })));
 
   // --- Neighborhood fallback drop-off sites (real, public) -----------------
-  DROPOFF_SITES.forEach((site) => store.insert("nonprofits", { ...site, fallback: true }));
+  DROPOFF_SITES.forEach((site) => store.insert("nonprofits", withHours({ ...site, fallback: true })));
 
   // --- Example needs (what makes this "need-led") ------------------------
   const needs = [

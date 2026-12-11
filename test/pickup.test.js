@@ -9,6 +9,7 @@ process.env.OFFLINE_CLASSIFIER = "1";
 const { Store } = await import("../src/store.js");
 const { seed } = await import("../src/seed.js");
 const flow = await import("../src/flow.js");
+const { updateSettings } = await import("../src/settings.js");
 const { handleInbound } = flow;
 const { setNow, cutoffPassed } = await import("../src/time.js");
 const { eligibleRuns, unitsFor } = await import("../src/runs.js");
@@ -234,6 +235,7 @@ const donorId = (phone) => store.find("donors", (d) => d.phone === phone).id;
 
 test("the driver link shows only its own run and expires after the run date", async () => {
   const run = await bookedRun();
+  updateSettings(store, { home_address: "77 Home St, Brooklyn, NY" });
   await coatsReady("sim:other", { address: "1 Other St" });
   await say("sim:other", "2"); // week 2: a different run
   const app = serve();
@@ -246,7 +248,8 @@ test("the driver link shows only its own run and expires after the run date", as
     assert.match(html, /88 Berkeley Pl/);
     assert.doesNotMatch(html, /1 Other St/, "no stops from other runs");
     assert.doesNotMatch(html, /sim:d1|sim:d2/, "no donor phone numbers");
-    assert.match(html, /google\.com\/maps\/dir\/.*PLACEHOLDER/, "hub zone: route ends at the hub");
+    assert.match(html, /google\.com\/maps\/dir\/.*77%20Home%20St/, "the shelter is closed Saturdays, so the route ends at home");
+    assert.match(html, /head home \(77 Home St/);
 
     assert.equal((await fetch(`${app.url}/driver/${run.id}/wrong-token`)).status, 404);
     const other = store.get("runs", itemsOf("sim:other")[0].run_id);
@@ -263,18 +266,58 @@ test("the driver link shows only its own run and expires after the run date", as
   }
 });
 
-test("same-day zones route to the nonprofits instead of the hub", async () => {
-  store.update("zones", "zone_bk", { delivery_model: "same_day" });
+test("a place open on pickup day is on the route, and Delivered here sends thank-yous", async () => {
+  // The example shelter is Mon–Fri; open it Saturday afternoons for this test.
   const run = await bookedRun();
+  const shelter = store.get("nonprofits", itemsOf("sim:d1")[0].nonprofit_id);
+  store.update("nonprofits", shelter.id, { receiving_hours: [{ dow: 6, open: "10:00", close: "16:00" }] });
+  updateSettings(store, { home_address: "77 Home St, Brooklyn, NY" });
   const app = serve();
   try {
-    const html = await (await fetch(`${app.url}/driver/${run.id}/${run.token}`)).text();
-    assert.match(html, /Route ends at the nonprofits/);
-    assert.doesNotMatch(html, /Unloaded at hub/);
+    const base = `${app.url}/driver/${run.id}/${run.token}`;
+    let html = await (await fetch(base)).text();
+    assert.match(html, /Drop off today/);
+    assert.match(html, /open today 10am–4pm/);
     assert.match(html, /maps\/dir\/.*123%20Example%20Ave/);
+    assert.doesNotMatch(html, /77%20Home%20St/, "nothing waits for a weekday, so no stop at home");
+    assert.doesNotMatch(html, /Take home/);
+    await post(`${base}/stops/${donorId("sim:d1")}/picked_up`);
+    await post(`${base}/deliver/${shelter.id}`);
+    assert.equal(itemsOf("sim:d1")[0].status, "delivered");
+    assert.equal(itemsOf("sim:d2")[0].status, "pickup_scheduled", "not picked up yet, so not delivered");
+    assert.match(outboxTo("sim:d1").at(-1), /just arrived at .*Thank you/);
   } finally {
     app.close();
   }
+});
+
+test("closed today, by appointment, or unclear hours → the item waits at home", async () => {
+  const { receivesOnRunDay } = await import("../src/hours.js");
+  const run = { date: "2026-12-12", window: "Sat 9am–12pm" };
+  const sat = (open, close, extra = {}) => ({ receiving_hours: [{ dow: 6, open, close }], ...extra });
+  assert.equal(receivesOnRunDay(sat("10:00", "16:00"), run), true);
+  assert.equal(receivesOnRunDay(sat("09:00", "12:30"), run), false, "closes before you can get there");
+  assert.equal(receivesOnRunDay(sat("10:00", "16:00", { needs_appointment: true }), run), false);
+  assert.equal(receivesOnRunDay(sat("10:00", "16:00", { hours_unclear: true }), run), false);
+  assert.equal(receivesOnRunDay({ receiving_hours: [{ dow: 5, open: "10:00", close: "16:00" }] }, run), false);
+  assert.equal(receivesOnRunDay(sat("11:00", "17:00"), { date: "2026-12-12", window: "Sat 2pm–5pm" }), false, "UWS ends at 5pm");
+  assert.equal(receivesOnRunDay(sat("11:00", "19:00"), { date: "2026-12-12", window: "Sat 2pm–5pm" }), true);
+});
+
+test("receiving hours are read from the free text, and unclear ones are flagged", async () => {
+  const { parseHours } = await import("../src/hours.js");
+  const h = (t) => parseHours(t);
+  assert.deepEqual(h("Mon–Fri 10am–4pm").receiving_hours.map((s) => s.dow), [1, 2, 3, 4, 5]);
+  assert.deepEqual(h("Sat 9am–1pm, Wed 3–7pm").receiving_hours, [{ dow: 3, open: "15:00", close: "19:00" }, { dow: 6, open: "09:00", close: "13:00" }]);
+  assert.deepEqual(h("Daily 9:30am–noon and 2:30–4:30pm at the front desk").receiving_hours.filter((s) => s.dow === 1), [{ dow: 1, open: "09:30", close: "12:00" }, { dow: 1, open: "14:30", close: "16:30" }]);
+  assert.deepEqual(h("Mon, Wed, Fri 9am–2:30pm, by appointment only").receiving_hours.map((s) => s.dow), [1, 3, 5]);
+  assert.equal(h("Mon, Wed, Fri 9am–2:30pm, by appointment only").needs_appointment, true);
+  assert.equal(h("By appointment").receiving_hours.length, 0);
+  assert.equal(h("Daily 10am–5pm (one Big Reuse page says 5:30pm)").hours_unclear, true);
+  assert.equal(h("Drive runs Oct 2026 – Feb 2027; participating firehouses 8am–5pm").hours_unclear, true);
+  assert.equal(h("Tue & Thu 11am–5pm").hours_unclear, false);
+  // Every seeded place has structured hours or a flag.
+  for (const np of store.all("nonprofits")) assert.ok(np.receiving_hours.length || np.needs_appointment || np.hours_unclear, np.name);
 });
 
 test("HANDOFF stops get an On my way button that texts the donor", async () => {
@@ -347,7 +390,7 @@ test("Can't take releases the pledge and texts the donor kindly", async () => {
   assert.doesNotMatch(text, /reuse partner/, "the item stayed with the donor");
 });
 
-test("Picked up, then Unloaded at hub moves the run's items to at_hub", async () => {
+test("Picked up, then Dropped off at home moves the run's items to at_hub", async () => {
   const run = await bookedRun();
   const app = serve();
   try {
@@ -361,9 +404,9 @@ test("Picked up, then Unloaded at hub moves the run's items to at_hub", async ()
   assert.equal(itemsOf("sim:d2")[0].status, "pickup_scheduled", "not picked up, so not at the hub");
 });
 
-// --- 7. Hub and deliveries ----------------------------------------------------
+// --- 7. Weekday deliveries from your place ----------------------------------------------------
 
-test("hub items go at_hub → out_for_delivery → delivered with a thank-you", async () => {
+test("items at your place go out for delivery, then delivered with a thank-you", async () => {
   const run = await bookedRun();
   const app = serve();
   const np = itemsOf("sim:d1")[0].nonprofit_id;
@@ -375,8 +418,8 @@ test("hub items go at_hub → out_for_delivery → delivered with a thank-you", 
     assert.equal(itemsOf("sim:d1")[0].status, "at_hub");
 
     let html = await (await fetch(`${app.url}/admin/deliveries`)).text();
-    assert.match(html, /Hub deliveries/);
-    assert.match(html, /Receiving hours/);
+    assert.match(html, /Weekday deliveries/);
+    assert.match(html, /Next open: Wed, Dec 9 10am–4pm · Thu, Dec 10 10am–4pm/, "the shelter is still open today (Wed noon), then Thursday");
     assert.match(html, new RegExp(`/admin/deliveries/${np}/print`));
 
     const print = await (await fetch(`${app.url}/admin/deliveries/${np}/print`)).text();
@@ -399,7 +442,7 @@ test("hub items go at_hub → out_for_delivery → delivered with a thank-you", 
     const csv = await (await fetch(`${app.url}/admin/export.csv`)).text();
     assert.match(csv.split("\n")[0], /size,.*handoff,pledged_at,picked_up_at,at_hub_at,out_for_delivery_at,delivered_at/);
     html = await (await fetch(`${app.url}/admin/deliveries`)).text();
-    assert.match(html, /Nothing at the hub right now/);
+    assert.match(html, /Nothing waiting at your place/);
   } finally {
     app.close();
   }
@@ -745,4 +788,36 @@ test("an older data file moves the UWS window and its scheduled runs to the afte
   serve().close();
   assert.equal(zone("zone_uws").pickup_window, "Sat 2pm–5pm");
   assert.ok(store.filter("runs", (x) => x.zone_id === "zone_uws").every((r) => r.window === "Sat 2pm–5pm"));
+});
+
+test("home base: set on the dashboard, used for the route home, never shown to donors", async () => {
+  const run = await bookedRun();
+  const app = serve();
+  try {
+    let html = await (await fetch(`${app.url}/admin`)).text();
+    assert.match(html, /Add it so the driver route ends at your place/);
+    assert.match(html, /need a call before delivering/, "places by appointment or with unclear hours are flagged");
+    await post(`${app.url}/admin/settings`, { home_address: "77 Home St, Brooklyn, NY" });
+    html = await (await fetch(`${app.url}/driver/${run.id}/${run.token}`)).text();
+    assert.match(html, /Take home/);
+    assert.doesNotMatch(html, /Dropped off at home/, "nothing in the car yet");
+    await post(`${app.url}/driver/${run.id}/${run.token}/stops/${donorId("sim:d1")}/picked_up`);
+    html = await (await fetch(`${app.url}/driver/${run.id}/${run.token}`)).text();
+    assert.match(html, /Dropped off at home/);
+    assert.match(html, /77%20Home%20St/);
+  } finally {
+    app.close();
+  }
+  const texts = store.all("outbox").map((m) => m.text).join("\n") + store.all("conversations").flatMap((c) => c.log.map((m) => m.text)).join("\n");
+  assert.doesNotMatch(texts, /77 Home St/);
+});
+
+test("an older data file loses the placeholder hub and gains receiving hours", async () => {
+  store.update("zones", "zone_bk", { hub: { name: "PLACEHOLDER" }, delivery_model: "hub" });
+  const np = store.all("nonprofits")[0];
+  delete np.receiving_hours;
+  serve().close();
+  assert.equal(zone("zone_bk").hub, undefined);
+  assert.equal(zone("zone_bk").delivery_model, undefined);
+  assert.ok(Array.isArray(store.get("nonprofits", np.id).receiving_hours));
 });

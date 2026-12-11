@@ -1,6 +1,7 @@
 /**
- * Hub zones: Saturday pickups land at the hub (at_hub), get sorted and checked,
- * then go out to each nonprofit on a weekday (out_for_delivery → delivered).
+ * Items for places that weren't open on pickup day wait at your place (status
+ * at_hub, shown as "At your place"), then go out on a weekday
+ * (out_for_delivery → delivered).
  * Delivered goes through markDelivered (thank-you text); a nonprofit turning
  * something down goes through markDeclined.
  */
@@ -8,7 +9,7 @@ import { markDelivered } from "./flow.js";
 
 export const AT_HUB = ["at_hub", "out_for_delivery"];
 
-/** Items at the hub or on their way, grouped by nonprofit. */
+/** Items waiting at your place or on their way, grouped by nonprofit. */
 export function hubDeliveries(store) {
   const groups = new Map();
   for (const item of store.filter("items", (i) => AT_HUB.includes(i.status))) {
@@ -26,7 +27,7 @@ export function deliveryGroup(store, nonprofitId) {
   return hubDeliveries(store).find((g) => g.nonprofit.id === nonprofitId) || null;
 }
 
-/** Everything at the hub for this nonprofit is loaded for delivery. */
+/** Everything waiting at your place for this nonprofit is loaded for delivery. */
 export function markOutForDelivery(store, nonprofitId) {
   const at = new Date().toISOString();
   const items = store.filter("items", (i) => i.nonprofit_id === nonprofitId && i.status === "at_hub");
