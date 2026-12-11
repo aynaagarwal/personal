@@ -23,7 +23,7 @@ const ItemSchema = z.object({
   size: z
     .enum(SIZES)
     .nullable()
-    .describe("Space it takes in a volunteer's car: bag (fits in a shopping bag), box (a moving box), small_furniture (fits in a hatchback: chair, nightstand, stroller), large (needs a van: dresser, sofa, bed frame). null if you can't tell and it matters."),
+    .describe("Space it takes in our car: bag (fits in a shopping bag), box (a moving box), small_furniture (fits in a hatchback: chair, nightstand, stroller), large (needs a van: dresser, sofa, bed frame). null if you can't tell and it matters."),
 });
 
 const ClassificationSchema = z.object({

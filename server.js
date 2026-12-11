@@ -15,7 +15,6 @@ import { CATEGORIES } from "./src/categories.js";
 import { sendSms, fetchTwilioMedia, validTwilioRequest, twiml, twilioEnabled } from "./src/sms.js";
 import * as views from "./src/views.js";
 import * as driver from "./src/driver.js";
-import { askDriversToConfirm, textBackups } from "./src/volunteers.js";
 import { sweep, expectedDropoffs } from "./src/sweep.js";
 import { hubDeliveries, deliveryGroup, markOutForDelivery, markAllDelivered } from "./src/deliveries.js";
 import { todayNY } from "./src/time.js";
@@ -66,7 +65,7 @@ export function createApp(store = new Store()) {
     store.update("donors", donor.id, { zip, zone_id: zone?.id || null, address: address || donor.address || null, waitlist: !zone, ...(firstName ? { name: firstName } : {}) });
     if (!zone) return res.send(views.layout("Thanks", `<h1>Thanks!</h1><p>We're not in ${views.esc(zip)} yet — we'll text you when we launch nearby.</p>`));
     if (delivery === "pickup" && !(address || donor.address)) {
-      return res.status(400).send(views.giveForm({ zones: store.all("zones"), error: "Add your street address so a volunteer can pick it up (or choose drop-off)." }));
+      return res.status(400).send(views.giveForm({ zones: store.all("zones"), error: "Add your street address so we can pick it up (or choose drop-off)." }));
     }
 
     const images = req.file && /^image\/(jpeg|png|gif|webp)$/.test(req.file.mimetype) ? [{ mediaType: req.file.mimetype, data: req.file.buffer.toString("base64") }] : [];
@@ -99,7 +98,7 @@ export function createApp(store = new Store()) {
       if (ok && m.need) store.update("needs", m.need.id, { qty_pledged: m.need.qty_pledged + (row.quantity || 1) });
       if (ok && !onRun) dropoffs.set(m.nonprofit.id, m.nonprofit);
       if (m.nonprofit && m.type !== "restricted") orgs.set(m.nonprofit.id, m.nonprofit);
-      lines.push(`${item.quantity > 1 ? `${item.quantity} × ` : ""}${item.name}: ${m.message}${ok && big && delivery === "pickup" ? " It's too big for our volunteer cars right now, so it needs a drop-off." : ""}`);
+      lines.push(`${item.quantity > 1 ? `${item.quantity} × ` : ""}${item.name}: ${m.message}${ok && big && delivery === "pickup" ? " It's too big for our car right now, so it needs a drop-off." : ""}`);
       if (ask) asks.push(row);
     }
     const anyOk = store.filter("items", (i) => i.donor_id === donor.id && i.run_id === run?.id).length > 0;
@@ -115,27 +114,6 @@ export function createApp(store = new Store()) {
     const zone = store.get("zones", item.zone_id);
     const email = inquiryEmail({ item, need, nonprofit, zoneName: zone?.name });
     res.send(views.askPage({ item, nonprofit, email, smsNumber }));
-  });
-
-  app.get("/volunteer", (req, res) => res.send(views.volunteerPage({ zones: store.all("zones"), runs: upcomingRuns(), done: req.query.done })));
-
-  app.post("/volunteer", (req, res) => {
-    const { name, phone: phoneRaw, vehicle } = req.body;
-    const phone = normalizePhone(phoneRaw);
-    if (!name || !phone) return res.redirect("/volunteer");
-    const vol = store.find("volunteers", (v) => v.phone === phone) || store.insert("volunteers", { name, phone, vehicle }, "vol");
-    // "On call as a backup" puts the chosen runs in backup_ids instead of the driver list.
-    const backup = Boolean(req.body.backup);
-    if (backup) store.update("volunteers", vol.id, { backup: true });
-    const runIds = [].concat(req.body.run_ids || []);
-    for (const id of runIds) {
-      const run = store.get("runs", id);
-      if (!run) continue;
-      const key = backup ? "backup_ids" : "volunteer_ids";
-      const list = run[key] || [];
-      if (!list.includes(vol.id)) store.update("runs", id, { [key]: [...list, vol.id] });
-    }
-    res.redirect("/volunteer?done=1");
   });
 
   // ---------------- SMS: Twilio webhook ----------------
@@ -219,14 +197,6 @@ export function createApp(store = new Store()) {
   admin.post("/runs/:id/remind", async (req, res) => {
     if (!store.get("runs", req.params.id)) return res.status(404).send("not found");
     for (const m of pickupReminders(store, req.params.id)) await sendSms(store, m.phone, m.text, { kind: "reminder" });
-    res.redirect("/admin");
-  });
-  admin.post("/runs/:id/confirm", async (req, res) => {
-    for (const m of askDriversToConfirm(store, req.params.id)) await sendSms(store, m.phone, m.text, { kind: "volunteer" });
-    res.redirect("/admin");
-  });
-  admin.post("/runs/:id/backups", async (req, res) => {
-    for (const m of textBackups(store, req.params.id)) await sendSms(store, m.phone, m.text, { kind: "volunteer" });
     res.redirect("/admin");
   });
   admin.post("/donors/:id/availability-handled", (req, res) => {

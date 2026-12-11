@@ -6,7 +6,7 @@ import { now, todayNY, nextDow, cutoffPassed } from "./time.js";
 export const ZONE_DEFAULTS = {
   delivery_model: "hub", // "hub": pickups go to a hub, are sorted and checked, then one batched weekday delivery per nonprofit. "same_day": straight to nonprofits.
   capacity_units: 30, // per run: bag or box = 1 unit, small furniture = 4
-  pickup_allows_large: false, // large furniture on volunteer pickups
+  pickup_allows_large: false, // large furniture on pickups
 };
 
 /** Weeks of pickup days a donor can book into. */
@@ -23,10 +23,6 @@ export const newRun = (zone, date) => ({
   zone_id: zone.id,
   date,
   window: zone.pickup_window,
-  volunteer_ids: [],
-  backup_ids: [],
-  confirmations: {}, // volunteerId → "yes" | "no" | null (asked, waiting)
-  backup_requests: {}, // volunteerId → "asked" | "joined" | "covered"
   capacity_stops: 15,
   capacity_units: zone.capacity_units ?? ZONE_DEFAULTS.capacity_units,
   token: runToken(),

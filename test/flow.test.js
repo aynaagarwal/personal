@@ -34,7 +34,7 @@ test("happy path: zip → item → condition → pickup → address → delivere
 
   r = await say(p, "it's ana");
   assert.match(r, /^Thanks, Ana!/);
-  assert.match(r, /1 = Volunteer stoop pickup/);
+  assert.match(r, /1 = Stoop pickup/);
 
   r = await say(p, "1");
   assert.match(r, /street address/i);

@@ -170,7 +170,7 @@ export function inquiryEmail({ item, need, nonprofit, zoneName, from = "donor" }
     "",
     `${intro} I saw you're collecting ${needSummary(need)}. Would you be able to use this too?`,
     "",
-    "If so, it can be dropped off during your donation hours or brought by a volunteer on our next neighborhood pickup.",
+    "If so, it can be dropped off during your donation hours or brought over after our next neighborhood pickup.",
     "",
     "Thank you!",
   ].join("\n");

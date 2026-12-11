@@ -13,7 +13,6 @@ const EMPTY = () => ({
   donors: [],
   items: [],
   conversations: [],
-  volunteers: [],
   runs: [],
   outbox: [],
 });

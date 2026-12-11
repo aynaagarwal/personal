@@ -3,7 +3,6 @@ import { CATEGORIES, CONDITIONS } from "./categories.js";
 import { BRAND } from "./flow.js";
 import { remaining, inquiryEmail } from "./match.js";
 import { runLoad } from "./runs.js";
-import { confirmedCount, DRIVERS_NEEDED } from "./volunteers.js";
 
 export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -15,7 +14,7 @@ export function layout(title, body, { nav = true } = {}) {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · ${esc(BRAND)}</title><link rel="stylesheet" href="/style.css"></head>
 <body>${nav ? `<header class="top"><a class="brand" href="/">${esc(BRAND)}</a>
-<nav><a href="/give">Give</a><a href="/volunteer">Volunteer</a><a href="/simulator">SMS simulator</a><a href="/admin">Coordinator</a><a href="/admin/deliveries">Deliveries</a></nav></header>` : ""}
+<nav><a href="/give">Give</a><a href="/simulator">SMS simulator</a><a href="/admin">Coordinator</a><a href="/admin/deliveries">Deliveries</a></nav></header>` : ""}
 <main>${body}</main></body></html>`;
 }
 
@@ -42,7 +41,7 @@ export function home({ zones, drives, runs, smsNumber }) {
     "Give what you don't need",
     `<section class="hero">
       <h1>Don't toss it. Text it.</h1>
-      <p class="lead">Send a photo of something you no longer need. We'll match it to a neighborhood nonprofit that's asking for it — then a volunteer picks it up, or you drop it off.</p>
+      <p class="lead">Send a photo of something you no longer need. We'll match it to a neighborhood nonprofit that's asking for it — then we pick it up, or you drop it off.</p>
       <p class="cta">${smsNumber ? `📱 Text a photo to <strong>${esc(smsNumber)}</strong>` : `📱 Text line coming soon — <a href="/simulator">try the simulator</a>`} &nbsp;or&nbsp; <a class="btn" href="/give">Give online</a></p>
     </section>
     <h2>Open drives near you</h2>
@@ -75,10 +74,10 @@ export function giveForm({ zones, error }) {
       <label>First name <span class="muted">(optional, so your driver and the nonprofit know who to thank)</span><input name="first_name" autocomplete="given-name"></label>
       <label>Mobile number <span class="muted">(for pickup reminders and to tell you where it went)</span><input name="phone" type="tel" required placeholder="(917) 555-0123"></label>
       <fieldset><legend>How should it get there?</legend>
-        <label class="inline"><input type="radio" name="delivery" value="pickup" checked> Volunteer pickup <span class="muted">(once a week for now: Saturday mornings in Park Slope, Prospect Heights and the Upper West Side; Wednesdays in SoHo)</span></label>
+        <label class="inline"><input type="radio" name="delivery" value="pickup" checked> Pickup <span class="muted">(once a week for now: Saturday mornings in Park Slope, Prospect Heights and the Upper West Side; Wednesdays in SoHo)</span></label>
         <label class="inline"><input type="radio" name="delivery" value="dropoff"> I'll drop it off myself <span class="muted">(any time during the nonprofit's hours)</span></label>
       </fieldset>
-      <label>Street address + apt <span class="muted">(pickup only — shared only with your volunteer)</span><input name="address" placeholder="123 7th Ave, Apt 4B"></label>
+      <label>Street address + apt <span class="muted">(pickup only — used only for your pickup)</span><input name="address" placeholder="123 7th Ave, Apt 4B"></label>
       <button class="btn" type="submit">Find where it's needed</button>
     </form>
     <p class="small muted">Pilot neighborhoods: ${zones.map((z) => esc(z.name)).join(" · ")}</p>`,
@@ -95,31 +94,6 @@ export function giveResult({ lines, delivery, run, zone, dropoffs, asks = [], or
     ${dropoffs?.length ? `<div class="card"><h3>Where to drop it off</h3>${dropoffs.map((np) => `<p><strong>${esc(np.name)}</strong><br>${esc(np.address)}<br>Hours: ${esc(np.dropoff_hours)}</p>`).join("")}</div>` : ""}
     ${asks.map((a) => `<div class="card"><h3>Ask first: ${esc(a.name)}</h3><p>It's close to what the nonprofit is collecting, but not on their list. We wrote an email you can send to check.</p><p><a class="btn" href="/ask/${a.id}">See contact info &amp; email draft</a></p></div>`).join("")}
     <p><a class="btn" href="/give">Give something else</a></p>`,
-  );
-}
-
-export function volunteerPage({ zones, runs, done }) {
-  return layout(
-    "Volunteer",
-    `<h1>Drive a Giving Saturday route</h1>
-    <p class="lead">Routes are 2–3 hours, 8–15 stops, all in one neighborhood, ending at the neighborhood hub (or the nonprofits). Two drivers per run. Car, cargo bike, or a sturdy hand truck all work.</p>
-    ${done ? `<p class="ok">You're signed up — we'll text you the route sheet the night before. Thank you!</p>` : ""}
-    <form method="post" action="/volunteer" class="form">
-      <label>Name <input name="name" required></label>
-      <label>Mobile number <input name="phone" type="tel" required></label>
-      <label>How will you carry things?
-        <select name="vehicle"><option value="car">Car / SUV</option><option value="van">Van or pickup truck</option><option value="cargo_bike">Cargo bike</option><option value="on_foot">On foot with a cart/hand truck</option></select></label>
-      <label class="inline"><input type="checkbox" name="backup" value="1"> I can be on call as a backup <span class="muted">(we'll text you only if a driver drops out)</span></label>
-      <fieldset><legend>Which runs can you do?</legend>
-        ${runs
-          .map((r) => {
-            const z = zones.find((x) => x.id === r.zone_id);
-            return `<label class="inline"><input type="checkbox" name="run_ids" value="${r.id}"> ${esc(z?.name)} — ${fmtDate(r.date)}, ${esc(r.window.replace(/^\w+ /, ""))} <span class="muted">(${r.volunteer_ids.length} driving${r.backup_ids?.length ? `, ${r.backup_ids.length} on call` : ""})</span></label>`;
-          })
-          .join("")}
-      </fieldset>
-      <button class="btn" type="submit">Sign me up</button>
-    </form>`,
   );
 }
 
@@ -185,26 +159,14 @@ export function adminPage({ store, drives, aiOn, twilioOn, expected = [], reques
     <h2>Drives</h2>${driveCards(drives) || '<p class="muted">No drives yet.</p>'}
 
     <h2>Upcoming pickup runs</h2>
-    <table><thead><tr><th>Zone</th><th>Date</th><th>Stops</th><th>Load</th><th>Drivers</th><th>Confirmed</th><th></th></tr></thead><tbody>
+    <table><thead><tr><th>Zone</th><th>Date</th><th>Stops</th><th>Load</th><th></th></tr></thead><tbody>
     ${runs
       .map((r) => {
         const its = store.filter("items", (i) => i.run_id === r.id);
         const stops = new Set(its.map((i) => i.donor_id)).size;
-        const vols = r.volunteer_ids.map((id) => store.get("volunteers", id)?.name).filter(Boolean);
-        const ok = confirmedCount(r);
-        const backups = (r.backup_ids || []).filter((id) => !r.volunteer_ids.includes(id)).length;
-        const driverName = (id) => {
-          const name = store.get("volunteers", id)?.name;
-          const c = r.confirmations?.[id];
-          return name ? `${esc(name)}${c === "yes" ? " ✓" : c === null ? ' <span class="muted">(asked)</span>' : ""}` : "";
-        };
         return `<tr><td>${esc(zoneName(r.zone_id))}</td><td>${fmtDate(r.date)} <span class="muted">${esc(r.window.replace(/^\w+ /, ""))}</span></td>
         <td>${stops}/${r.capacity_stops}</td><td>${runLoad(store, r).units}/${r.capacity_units} units<br><span class="small muted">${its.length} item${its.length === 1 ? "" : "s"}</span></td>
-        <td>${vols.length ? r.volunteer_ids.map(driverName).filter(Boolean).join(", ") : '<span class="warn">none yet</span>'}${backups ? `<br><span class="small muted">${backups} backup${backups > 1 ? "s" : ""} on call</span>` : ""}</td>
-        <td><b class="${ok < DRIVERS_NEEDED ? "bad" : "ok"}">${ok}/${DRIVERS_NEEDED}</b></td>
         <td class="actions"><a href="/admin/runs/${r.id}">Route sheet</a>
-        <form method="post" action="/admin/runs/${r.id}/confirm"><button title="Text each assigned driver to reply YES or NO">Ask drivers to confirm</button></form>
-        ${backups && r.volunteer_ids.length < DRIVERS_NEEDED ? `<form method="post" action="/admin/runs/${r.id}/backups"><button title="First backup to reply YES joins the run">Text backups</button></form>` : ""}
         <form method="post" action="/admin/runs/${r.id}/remind"><button title="Night-before reminder to donors on this run">Send reminders</button></form></td></tr>`;
       })
       .join("")}</tbody></table>
@@ -280,11 +242,6 @@ export function adminPage({ store, drives, aiOn, twilioOn, expected = [], reques
       </tbody></table>`;
     }).join("")}
 
-    <h2>Volunteers</h2>
-    <table><thead><tr><th>Name</th><th>Phone</th><th>Carries by</th><th>Runs</th></tr></thead><tbody>
-    ${store.all("volunteers").map((v) => `<tr><td>${esc(v.name)}</td><td class="small">${esc(v.phone)}</td><td class="small">${esc(v.vehicle)}</td><td class="small">${runs.filter((r) => r.volunteer_ids.includes(v.id)).map((r) => `${esc(zoneName(r.zone_id))} ${fmtDate(r.date)}`).join(", ")}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">No volunteers yet.</td></tr>'}
-    </tbody></table>
-
     <h2>Recent outbound texts</h2>
     <ul class="small outbox">${[...store.all("outbox")].reverse().slice(0, 15).map((m) => `<li><code>${esc(m.phone)}</code> [${esc(m.status)}] ${esc(m.text)}</li>`).join("") || '<li class="muted">None yet.</li>'}</ul>
     <p><a href="/admin/export.csv">Download items CSV</a></p>`,
@@ -327,7 +284,6 @@ export function routeSheet({ store, run, driverUrl = "" }) {
     .map(([donorId, its]) => ({ donor: store.get("donors", donorId), items: its }))
     .sort((a, b) => `${a.donor.zip}${a.donor.address}`.localeCompare(`${b.donor.zip}${b.donor.address}`));
   const destinations = [...new Set(items.map((i) => i.nonprofit_id))].map((id) => store.get("nonprofits", id)).filter(Boolean);
-  const vols = run.volunteer_ids.map((id) => store.get("volunteers", id)).filter(Boolean);
   const mapsUrl = "https://www.google.com/maps/dir/" + [...stops.map((s) => s.donor.address), ...destinations.map((d) => d.address)].map((a) => encodeURIComponent(a || "")).join("/");
 
   return layout(
@@ -336,7 +292,7 @@ export function routeSheet({ store, run, driverUrl = "" }) {
     · <button type="button" onclick="navigator.clipboard.writeText(${esc(JSON.stringify(driverUrl))}).then(()=>this.textContent='Copied!')">Copy driver link</button></p>
     <p class="noprint small muted">The driver link shows only this run, needs no password and stops working after 11:59pm on ${fmtDate(run.date)}.</p>
     <h1>${esc(zone.name)} pickup — ${fmtDate(run.date)}</h1>
-    <p>${esc(run.window)} · ${stops.length} stop${stops.length === 1 ? "" : "s"} · ${items.length} items · Volunteers: ${vols.map((v) => `${esc(v.name)} (${esc(v.phone)})`).join(", ") || "<span class=warn>unassigned</span>"}</p>
+    <p>${esc(run.window)} · ${stops.length} stop${stops.length === 1 ? "" : "s"} · ${items.length} items</p>
     <p class="small">${esc(zone.pickup_instructions)}</p>
     <ol class="stops">${stops
       .map(
