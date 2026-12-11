@@ -449,9 +449,11 @@ const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frid
 /** "Saturday mornings (9am–12pm)" */
 export function pickupSchedule(zone) {
   const hours = zone.pickup_window.replace(/^\w+ /, "");
-  const ends = Number((hours.match(/–(\d+)/) || [])[1]);
-  const mornings = /am–/.test(hours) && (ends <= 1 || ends === 12);
-  return `${DAY_NAMES[zone.pickup_day]}${mornings ? " mornings" : "s"} (${hours})`;
+  const [, sh, sap, eh] = hours.match(/^(\d+)(?::\d+)?(am|pm)–(\d+)/) || [];
+  const start = (Number(sh) % 12) + (sap === "pm" ? 12 : 0);
+  const end = Number(eh) % 12 + (Number(eh) < start % 12 || /pm$/.test(hours) ? 12 : 0);
+  const part = start < 12 && end <= 13 ? " mornings" : start >= 12 && end <= 18 ? " afternoons" : "s";
+  return `${DAY_NAMES[zone.pickup_day]}${part} (${hours})`;
 }
 
 /** When drop-off works: the receiving hours of the places these items are going. */

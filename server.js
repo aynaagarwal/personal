@@ -32,6 +32,12 @@ export function createApp(store = new Store()) {
   for (const z of store.all("zones")) {
     for (const [k, v] of Object.entries({ ...ZONE_DEFAULTS, ...ZONE_SETTINGS[z.id] })) if (z[k] === undefined) z[k] = v;
   }
+  // The Upper West Side moved to the afternoon so one driver can cover Park Slope first.
+  const uws = store.get("zones", "zone_uws");
+  if (uws?.pickup_window === "Sat 10am–1pm") {
+    store.update("zones", uws.id, { pickup_window: "Sat 2pm–5pm" });
+    for (const r of store.filter("runs", (x) => x.zone_id === uws.id && x.status === "scheduled")) store.update("runs", r.id, { window: "Sat 2pm–5pm" });
+  }
   for (const r of store.all("runs")) {
     const zone = store.get("zones", r.zone_id);
     for (const [k, v] of Object.entries(newRun(zone, r.date))) if (r[k] === undefined) r[k] = v;

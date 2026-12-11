@@ -115,7 +115,7 @@ export function seed(store) {
       zips: ["10023", "10024", "10025", "10069"],
       pickup_model: "doorman", // "Leave it with your doorman"
       pickup_day: 6,
-      pickup_window: "Sat 10am–1pm",
+      pickup_window: "Sat 2pm–5pm", // afternoon, so one driver can do Park Slope in the morning
       pickup_instructions: "Leave items with your doorman/super labeled GIVE + your apartment number, or on your stoop if you're in a brownstone.",
     },
     {

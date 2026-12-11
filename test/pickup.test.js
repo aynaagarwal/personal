@@ -724,3 +724,25 @@ test("no volunteer features: no signup page, and donor texts don't promise a vol
   const log = store.find("conversations", (c) => c.phone === "sim:solo").log.map((m) => m.text).join("\n");
   assert.doesNotMatch(log, /volunteer/i);
 });
+
+test("one driver can do it all: Park Slope Saturday morning, UWS Saturday afternoon, SoHo Wednesday", async () => {
+  assert.equal(zone("zone_bk").pickup_window, "Sat 9am–12pm");
+  assert.equal(zone("zone_uws").pickup_window, "Sat 2pm–5pm");
+  assert.equal(zone("zone_soho").pickup_window, "Wed 10am–2pm");
+  assert.match(await matched("sim:t1", "10024"), /We pick up once a week for now: Saturday afternoons \(2pm–5pm\)/);
+  const app = serve();
+  try {
+    const html = await (await fetch(`${app.url}/give`)).text();
+    assert.match(html, /Saturday mornings in Park Slope \+ Prospect Heights; Saturday afternoons in Upper West Side; Wednesdays in SoHo/);
+  } finally {
+    app.close();
+  }
+});
+
+test("an older data file moves the UWS window and its scheduled runs to the afternoon", async () => {
+  store.update("zones", "zone_uws", { pickup_window: "Sat 10am–1pm" });
+  for (const r of store.filter("runs", (x) => x.zone_id === "zone_uws")) store.update("runs", r.id, { window: "Sat 10am–1pm" });
+  serve().close();
+  assert.equal(zone("zone_uws").pickup_window, "Sat 2pm–5pm");
+  assert.ok(store.filter("runs", (x) => x.zone_id === "zone_uws").every((r) => r.window === "Sat 2pm–5pm"));
+});
