@@ -23,6 +23,7 @@ const STATE_WORDS = {
   done: "Their last donation is scheduled. Ready for a new item.",
   awaiting_followup: "We asked one follow-up question about the item(s) (condition/size); waiting for the answer.",
   awaiting_name: "Items are matched; we asked for their first name (optional). Next we'll ask pickup (1) or drop-off (2).",
+  awaiting_availability: "Neither pickup nor drop-off works for them; we asked what would work better (a day, time, or kind of help) to pass to our coordinator.",
   awaiting_delivery: "Items are matched; waiting for them to choose volunteer pickup (1) or drop-off (2).",
   awaiting_address: "They chose pickup; waiting for their street address.",
   awaiting_missed_pickup: "Their driver came by and didn't find the items; waiting for them to choose next week's pickup (1) or drop-off (2).",
@@ -40,6 +41,7 @@ How to work:
 - Answering our condition/size question → answer_followup.
 - Their first name, after we asked for it → save_name. If they'd rather not say, call save_name with an empty name; never press for it.
 - Pickup or drop-off → choose_delivery. Volunteer pickups happen once a week for now, on the neighborhood's pickup day (pickup_day in get_details); we can't do other days or times yet. If a donor asks for another day, say so kindly and offer drop-off, which works any time during the place's hours.
+- Neither pickup nor drop-off (or neither pickup date) works for them → none_of_these_work. Then what would work better (a day, a time, help carrying) → share_availability with their words. If one message says both ("neither, but weekday evenings are fine"), call both.
 - Wants to change how it gets there after choosing ("can I drop it off instead?", "actually can someone pick it up?") → switch_delivery. Street address → save_address.
 - Picking one of the pickup dates we offered ("the 19th works", "next week") → choose_pickup_date with its option number. Donors never choose a time of day: each neighborhood has one pickup window.
 - The nonprofit we asked said yes or no, or the donor would rather not wait → nonprofit_replied.
@@ -69,6 +71,8 @@ const TOOLS = [
   { name: "describe_items", description: "Match item(s) the donor wants to give to a nonprofit or drop-off site. Creates the items. Photos from the latest message are included automatically.", input_schema: obj({ description: { type: "string", description: "The donor's own words about the item(s): what, how many, condition, sizes. Use \"(photo)\" if they only sent a photo." } }) },
   { name: "answer_followup", description: "Give the donor's answer to our follow-up question about the item(s) (condition, size).", input_schema: obj({ answer: { type: "string" } }) },
   { name: "save_name", description: "Save the donor's first name after we asked for it (empty string if they'd rather not say).", input_schema: obj({ name: { type: "string" } }) },
+  { name: "none_of_these_work", description: "Neither a volunteer pickup nor a drop-off works for the donor, or neither of the pickup dates we offered (option 3).", input_schema: obj() },
+  { name: "share_availability", description: "After none_of_these_work: what would work better for the donor, in their words, for our coordinator.", input_schema: obj({ what_would_work: { type: "string" } }) },
   { name: "switch_delivery", description: "Change how items get there after the donor already chose: move a scheduled pickup to drop-off, or a pledged drop-off onto a volunteer pickup.", input_schema: obj({ method: { type: "string", enum: ["pickup", "dropoff"] } }) },
   { name: "choose_delivery", description: "Donor chose how matched items get there: volunteer pickup or drop off themselves.", input_schema: obj({ method: { type: "string", enum: ["pickup", "dropoff"] } }) },
   { name: "choose_pickup_date", description: "Donor picked one of the pickup dates we offered: option 1 (the earlier date) or 2 (the later one).", input_schema: obj({ option: { type: "integer", enum: [1, 2] } }) },
@@ -187,6 +191,15 @@ async function runTool(name, input, { store, phone, images, step, engine }) {
       if (!name) return done("SKIP");
       if (!parseName(name)) return { error: "That doesn't look like a first name. Ask for just their first name, or save an empty name to skip." };
       return done(name);
+    }
+    case "none_of_these_work":
+      if (!["awaiting_delivery", "awaiting_name", "awaiting_pickup_date"].includes(s())) return { error: "We haven't offered pickup or drop-off options yet." };
+      return done("3");
+    case "share_availability": {
+      if (s() !== "awaiting_availability") return { error: "Only after they've told us neither option works (none_of_these_work)." };
+      const text = String(input.what_would_work || "").trim();
+      if (!text) return { error: "Ask what day, time or help would work for them." };
+      return done(text);
     }
     case "switch_delivery": {
       const ready = ["awaiting_address", "awaiting_pickup_date", "awaiting_missed_pickup"].includes(s());

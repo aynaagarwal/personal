@@ -91,11 +91,11 @@ function engineFor(store) {
     log: (phone) => convo(phone).log,
     state: (phone) => convo(phone).state,
     setState: (phone, state) => setState(store, convo(phone), state, { draft: null, pending_text: null, pending_images: [] }),
-    busy: (phone) => ["awaiting_followup", "awaiting_name", "awaiting_delivery", "awaiting_address", "awaiting_pickup_date", "awaiting_missed_pickup"].includes(convo(phone).state),
+    busy: (phone) => ["awaiting_followup", "awaiting_name", "awaiting_availability", "awaiting_delivery", "awaiting_address", "awaiting_pickup_date", "awaiting_missed_pickup"].includes(convo(phone).state),
     /** A new item arrived while we were waiting on a question: drop the question, keep matched items. */
     prepareForItem(phone) {
       const c = convo(phone);
-      if (!["awaiting_followup", "awaiting_name", "awaiting_address", "awaiting_pickup_date"].includes(c.state)) return;
+      if (!["awaiting_followup", "awaiting_name", "awaiting_availability", "awaiting_address", "awaiting_pickup_date"].includes(c.state)) return;
       const ids = c.draft?.matched_item_ids || [];
       setState(store, c, ids.length ? "awaiting_delivery" : "awaiting_item", { draft: ids.length ? { matched_item_ids: ids } : null });
     },
@@ -162,7 +162,7 @@ async function route(store, convo, donor, body, cmd, images) {
 
   // PICKUP / DROPOFF switch how items get there, before or after booking.
   const sw = /^(PICK[ -]?UP|DROP[ -]?OFF)$/.test(cmd) ? (cmd.startsWith("PICK") ? "pickup" : "dropoff") : null;
-  if (sw && !["awaiting_delivery", "awaiting_name"].includes(convo.state)) return switchDelivery(store, convo, donor, sw);
+  if (sw && !["awaiting_delivery", "awaiting_name", "awaiting_availability"].includes(convo.state)) return switchDelivery(store, convo, donor, sw);
 
   // While we're asking for a first name, SKIP means "skip the name".
   if (cmd === "SKIP" && convo.state !== "awaiting_name") return skipPickup(store, convo, donor);
@@ -170,7 +170,7 @@ async function route(store, convo, donor, body, cmd, images) {
 
   // Replies about items we asked a nonprofit about ("close" matches)
   const inquiries = store.filter("items", (i) => i.donor_id === donor.id && i.status === "inquiry");
-  if (inquiries.length && !["awaiting_followup", "awaiting_name", "awaiting_address", "awaiting_pickup_date", "awaiting_missed_pickup"].includes(convo.state)) {
+  if (inquiries.length && !["awaiting_followup", "awaiting_name", "awaiting_availability", "awaiting_address", "awaiting_pickup_date", "awaiting_missed_pickup"].includes(convo.state)) {
     if (/^(yes|y|yep|yeah|they said yes)\b/i.test(body)) return confirmInquiries(store, convo, donor, inquiries);
     if (/^(other|no|nope|they said no)\b/i.test(body)) return rerouteInquiries(store, convo, donor, inquiries);
   }
@@ -222,8 +222,8 @@ async function route(store, convo, donor, body, cmd, images) {
       const ids = convo.draft?.matched_item_ids || [];
       const toDelivery = () => setState(store, convo, "awaiting_delivery", { draft: { matched_item_ids: ids } });
       const prompt = () => deliveryPrompt(zone, ids.map((id) => store.get("items", id)).filter(Boolean), store);
-      // They went straight to "1"/"2" (pickup/drop-off): fine, don't ask again.
-      if (/^\s*[12]\b|pick ?up|drop/i.test(body) && !parseName(body)) {
+      // They went straight to "1"/"2"/"3" (pickup/drop-off/neither): fine, don't ask again.
+      if (/^\s*[123]\b|pick ?up|drop|neither|none of/i.test(body) && !parseName(body)) {
         store.update("donors", donor.id, { name_skipped: true });
         toDelivery();
         return route(store, getConversation(store, donor.phone), store.get("donors", donor.id), body, cmd, images);
@@ -249,6 +249,7 @@ async function route(store, convo, donor, body, cmd, images) {
     case "awaiting_delivery": {
       const zone = store.get("zones", donor.zone_id);
       const draftItems = (convo.draft?.matched_item_ids || []).map((id) => store.get("items", id)).filter(Boolean);
+      if (NONE_WORK.test(body)) return askWhatWorks(store, convo, zone, draftItems);
       if (!/^\s*[12]\b/.test(body) && !images.length) {
         if (OTHER_TIME(zone).test(body)) return scheduleAnswer(store, zone, draftItems, { asked: "other_time" });
         if (UNSURE.test(body)) return scheduleAnswer(store, zone, draftItems, { asked: "unsure" });
@@ -282,14 +283,32 @@ async function route(store, convo, donor, body, cmd, images) {
       const options = (convo.draft?.run_options || []).map((id) => store.get("runs", id)).filter(Boolean);
       const pick = /^\s*(1\b|first|this)/i.test(body) ? 0 : /^\s*(2\b|second|next|later)/i.test(body) ? 1 : -1;
       if (pick >= 0 && options[pick]) return choosePickupDate(store, convo, donor, zone, options[pick]);
-      if (/\b(neither|none|no(t)? (good|work)|can'?t|doesn'?t work|other (day|date|week)|another (day|date|week)|later)\b/i.test(body) || OTHER_TIME(zone).test(body)) {
-        return `Pickups only happen once a week for now (${pickupSchedule(zone)}), so these are the next two. Reply 1 or 2, or DROPOFF to drop it off yourself whenever suits you.`;
+      if (new RegExp(`^\\s*${options.length + 1}\\b`).test(body) || NONE_WORK.test(body) || /\b(no(t)? (good|work)|can'?t|doesn'?t work|other (day|date|week)|another (day|date|week))\b/i.test(body) || OTHER_TIME(zone).test(body)) {
+        const items = (convo.draft?.matched_item_ids || []).map((id) => store.get("items", id)).filter(Boolean);
+        return askWhatWorks(store, convo, zone, items);
       }
       if (images.length || (hasItemContent && pick < 0 && !/^\d+$/.test(body))) {
         setState(store, convo, "awaiting_delivery", { draft: { matched_item_ids: convo.draft?.matched_item_ids || [] } });
         return intake(store, convo, donor, zone, body, images, { append: true });
       }
       return datePrompt(options, zone);
+    }
+
+    case "awaiting_availability": {
+      // We asked "what would work better?" after they chose 3 (neither works).
+      const zone = store.get("zones", donor.zone_id);
+      const ids = convo.draft?.matched_item_ids || [];
+      const back = () => setState(store, convo, "awaiting_delivery", { draft: { matched_item_ids: ids } });
+      if (/^\s*[12]\b|^\s*(pick ?up|drop ?off)\b/i.test(body)) {
+        back();
+        return route(store, getConversation(store, donor.phone), donor, body, cmd, images);
+      }
+      if (images.length) {
+        back();
+        return intake(store, convo, donor, zone, body, images, { append: true });
+      }
+      if (!body) return WHAT_WORKS_QUESTION;
+      return saveAvailability(store, convo, donor, zone, ids, body);
     }
 
     case "awaiting_missed_pickup": {
@@ -456,14 +475,39 @@ const SWITCH_NOTE = "Plans change? Text PICKUP or DROPOFF anytime to switch.";
 function deliveryPrompt(zone, items = [], store = null) {
   const big = items.filter((i) => i && tooBigForPickup(zone, i));
   if (big.length && big.length === items.length) {
-    return `Your ${big.map((i) => i.name).join(", ")} ${big.length > 1 ? "are" : "is"} ${TOO_BIG_REASON}, so ${big.length > 1 ? "they'll" : "it'll"} need a drop-off. Reply 2 and we'll send the address and hours.`;
+    return `Your ${big.map((i) => i.name).join(", ")} ${big.length > 1 ? "are" : "is"} ${TOO_BIG_REASON}, so ${big.length > 1 ? "they'll" : "it'll"} need a drop-off. Reply 2 and we'll send the address and hours, or 3 if that doesn't work for you.`;
   }
   const pickupLabel = { stoop: "stoop pickup", doorman: "doorman pickup", business: "pickup" }[zone.pickup_model] || "pickup";
   const note = big.length ? `\n(Your ${big.map((i) => i.name).join(", ")} ${big.length > 1 ? "are" : "is"} ${TOO_BIG_REASON}, so ${big.length > 1 ? "those need" : "that needs"} a drop-off either way.)` : "";
   return `How should it get there?
 1 = Volunteer ${pickupLabel}. We pick up once a week for now: ${pickupSchedule(zone)}, this week or next.
 2 = Drop it off yourself, ${dropoffWindow(store, items)}.
+3 = Neither of these works for me
 ${SWITCH_NOTE}${note}`;
+}
+
+/** 3 = Neither works: ask what would, and put it in front of the coordinator. */
+const NONE_WORK = /^\s*3\b|\b(neither|none of (these|those|them)|none work|nothing works)\b/i;
+const WHAT_WORKS_QUESTION = "No problem, thanks for telling us. What would work better for you? For example a weekday evening, a Sunday, or someone to carry it down. We'll pass it to our coordinator, who'll text you if we can make it work.";
+function askWhatWorks(store, convo, zone, items) {
+  setState(store, convo, "awaiting_availability", { draft: { matched_item_ids: items.map((i) => i.id) } });
+  return WHAT_WORKS_QUESTION;
+}
+function saveAvailability(store, convo, donor, zone, ids, text) {
+  const at = now().toISOString();
+  for (const id of ids) store.update("items", id, { availability_request: text.slice(0, 300), availability_requested_at: at, availability_handled_at: null });
+  setState(store, convo, "awaiting_delivery", { draft: { matched_item_ids: ids } });
+  return `Thanks, we've passed that along. Our coordinator will text you if we can make it work, and we'll hold your match in the meantime.\nIf plans change, reply 1 for a volunteer pickup (${pickupSchedule(zone)}) or 2 to drop it off yourself.`;
+}
+
+/** Donors who chose "neither works" and are waiting on the coordinator. */
+export function availabilityRequests(store) {
+  const byDonor = new Map();
+  for (const i of store.filter("items", (x) => x.status === "matched" && x.availability_request && !x.availability_handled_at)) {
+    if (!byDonor.has(i.donor_id)) byDonor.set(i.donor_id, { donor: store.get("donors", i.donor_id), items: [], request: i.availability_request, at: i.availability_requested_at, zone_id: i.zone_id });
+    byDonor.get(i.donor_id).items.push(i);
+  }
+  return [...byDonor.values()].sort((a, b) => a.at.localeCompare(b.at));
 }
 
 /** The donor asked about other days or times, or isn't sure which to choose. */
@@ -473,8 +517,8 @@ function scheduleAnswer(store, zone, items, { asked }) {
   const when = pickupSchedule(zone);
   const drop = `drop-off works ${dropoffWindow(store, items)}`;
   return asked === "other_time"
-    ? `Volunteer pickups only happen once a week for now, on ${when}, so we can't do other days or times yet. If that's tricky, ${drop}: reply 2. Or reply 1 to choose a ${DAY_NAMES[zone.pickup_day]} in the next two weeks.`
-    : `Volunteer pickups happen once a week for now, on ${when}: you can choose this week or next. Or ${drop}. Reply 1 for pickup or 2 to drop it off, and you can switch later by texting PICKUP or DROPOFF.`;
+    ? `Volunteer pickups only happen once a week for now, on ${when}, so we can't do other days or times yet. If that's tricky, ${drop}: reply 2. Or reply 1 to choose a ${DAY_NAMES[zone.pickup_day]} in the next two weeks, or 3 if neither works and we'll see what we can do.`
+    : `Volunteer pickups happen once a week for now, on ${when}: you can choose this week or next. Or ${drop}. Reply 1 for pickup, 2 to drop it off, or 3 if neither works. You can switch later by texting PICKUP or DROPOFF.`;
 }
 
 export function publicUrl() {
@@ -546,7 +590,7 @@ function offerPickupDates(store, convo, donor, zone) {
 }
 
 function datePrompt(runs, zone) {
-  return `Which pickup works?\n${runs.map((r, i) => `${i + 1} = ${fmtDate(r.date)}`).join("\n")}\n(${zone.pickup_window.replace(/^\w+ /, "")})`;
+  return `Which pickup works?\n${runs.map((r, i) => `${i + 1} = ${fmtDate(r.date)}`).join("\n")}\n${runs.length + 1} = Neither works\n(${zone.pickup_window.replace(/^\w+ /, "")})`;
 }
 
 /** Donor picked a week. Re-check it's still open (the cutoff may have passed, or it filled up). */

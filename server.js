@@ -8,7 +8,7 @@ import { ZONE_DEFAULTS, newRun, unitsFor } from "./src/runs.js";
 import { now } from "./src/time.js";
 import { parseName } from "./src/names.js";
 import { DROPOFF_SITES } from "./src/dropoff_sites.js";
-import { handleInbound, markDelivered, markDeclined, nextRun, adminResolveInquiry, tooBigForPickup, pickupReminders, markNotFound, markCantTake, CANT_TAKE_REASONS, publicUrl } from "./src/flow.js";
+import { handleInbound, availabilityRequests, markDelivered, markDeclined, nextRun, adminResolveInquiry, tooBigForPickup, pickupReminders, markNotFound, markCantTake, CANT_TAKE_REASONS, publicUrl } from "./src/flow.js";
 import { classify, aiEnabled, guessSize } from "./src/classify.js";
 import { matchItem, driveProgress, inquiryEmail } from "./src/match.js";
 import { CATEGORIES } from "./src/categories.js";
@@ -209,7 +209,7 @@ export function createApp(store = new Store()) {
   admin.use(basicAuth);
   admin.get("/", async (req, res) => {
     await app.locals.sweep();
-    res.send(views.adminPage({ store, drives: driveProgress(store), aiOn: aiEnabled(), twilioOn: twilioEnabled(), expected: expectedDropoffs(store) }));
+    res.send(views.adminPage({ store, drives: driveProgress(store), aiOn: aiEnabled(), twilioOn: twilioEnabled(), expected: expectedDropoffs(store), requests: availabilityRequests(store) }));
   });
   admin.get("/runs/:id", (req, res) => {
     const run = store.get("runs", req.params.id);
@@ -227,6 +227,13 @@ export function createApp(store = new Store()) {
   });
   admin.post("/runs/:id/backups", async (req, res) => {
     for (const m of textBackups(store, req.params.id)) await sendSms(store, m.phone, m.text, { kind: "volunteer" });
+    res.redirect("/admin");
+  });
+  admin.post("/donors/:id/availability-handled", (req, res) => {
+    const at = new Date().toISOString();
+    for (const i of store.filter("items", (x) => x.donor_id === req.params.id && x.availability_request && !x.availability_handled_at)) {
+      store.update("items", i.id, { availability_handled_at: at });
+    }
     res.redirect("/admin");
   });
   admin.post("/announce", async (req, res) => {

@@ -244,3 +244,18 @@ test("switch_delivery needs something booked, then moves a pickup to drop-off", 
   assert.match(await say("sim:g9", "something came up saturday, can I just bring them in?", claude), /Here's where to bring it/);
   assert.equal(store.find("items", (i) => i.donor_id).status, "dropoff_pledged");
 });
+
+test("none_of_these_work and share_availability are gated by state", async () => {
+  await say("sim:h1", "11215", null);
+  let claude = fakeClaude([calls(["none_of_these_work", {}], ["share_availability", { what_would_work: "sunday" }]), says("What would you like to give?")]);
+  await say("sim:h1", "none of that works", claude);
+  assert.match(toolError(claude, 0), /haven't offered/);
+  assert.match(toolError(claude, 1), /Only after/);
+
+  await say("sim:h1", "2 kids winter coats, good", null);
+  claude = fakeClaude([calls(["none_of_these_work", {}], ["share_availability", { what_would_work: "weekday evenings" }]), says("Thanks! We've passed that along.")]);
+  await say("sim:h1", "neither, but weekday evenings are fine", claude);
+  const item = store.find("items", (i) => i.donor_id);
+  assert.equal(item.availability_request, "weekday evenings");
+  assert.equal(stateOf("sim:h1"), "awaiting_delivery");
+});

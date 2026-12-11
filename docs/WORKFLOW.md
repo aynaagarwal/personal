@@ -28,6 +28,8 @@ Each zone has one fixed pickup window and, by default, a **hub**: Saturday picku
 
 **SoHo (Wednesday pickups) runs the same steps three days earlier:** Monday 8pm cutoff and driver confirmations, Tuesday reminders, Wednesday pickups to the hub, Thursday–Friday sort and check, and deliveries in each nonprofit's next receiving hours. SoHo business stops are always hand-offs, so drivers text before arriving.
 
+**Needs another option:** check this dashboard list daily. These donors replied 3 ("neither works") and told us what would (an evening, a Sunday, help with stairs). Text them if a volunteer or block captain can make it work, then tap **Mark handled**. If several ask for the same thing, that's a sign to add a second pickup window.
+
 **Drop-off donors** who go quiet get one reminder with the address and hours after 2 days. After 7 days with no DONE, the pledge is released (the need reopens) and they get one "no worries" text. The dashboard's **Drop-offs expected this week** table shows what each nonprofit should see walk in.
 
 **Big items:** large furniture isn't picked up while a zone's `pickup_allows_large` is false; donors are offered drop-off with a one-line reason.

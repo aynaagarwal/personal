@@ -699,13 +699,12 @@ test("asking for another day explains the weekly pickup and offers drop-off", as
   assert.match(r, /can't do other days/);
 });
 
-test("neither pickup date works → offer drop-off, and DROPOFF takes it", async () => {
+test("neither pickup date works → we ask what would, and DROPOFF still takes it", async () => {
   await matched("sim:f4");
   await say("sim:f4", "1");
   await say("sim:f4", "412 5th Ave");
   let r = await say("sim:f4", "neither works for me");
-  assert.match(r, /so these are the next two/);
-  assert.match(r, /DROPOFF/);
+  assert.match(r, /What would work better for you\?/);
   r = await say("sim:f4", "DROPOFF");
   assert.match(r, /Here's where to bring it/);
   assert.equal(itemsOf("sim:f4")[0].status, "dropoff_pledged");
@@ -758,4 +757,59 @@ test("a large item stays a drop-off when the donor texts PICKUP", async () => {
   await say("sim:f9", "2");
   assert.match(await say("sim:f9", "PICKUP"), /too big/);
   assert.equal(itemsOf("sim:f9")[0].status, "dropoff_pledged");
+});
+
+// --- 3 = Neither works ---------------------------------------------------------
+
+test("the choice and the week question both offer 3 = neither works", async () => {
+  const r = await matched("sim:o1");
+  assert.match(r, /\n3 = Neither of these works for me\n/);
+  await say("sim:o1", "1");
+  assert.match(await say("sim:o1", "412 5th Ave"), /1 = Sat, Dec 12\n2 = Sat, Dec 19\n3 = Neither works\n/);
+});
+
+test("3 asks what would work, saves it for the coordinator, and keeps the match open", async () => {
+  await matched("sim:o2");
+  let r = await say("sim:o2", "3");
+  assert.match(r, /What would work better for you\?/);
+  assert.equal(stateOf("sim:o2"), "awaiting_availability");
+  r = await say("sim:o2", "weekday evenings after 6, I'm on the 4th floor with no elevator");
+  assert.match(r, /passed that along/);
+  assert.match(r, /reply 1 for a volunteer pickup \(Saturday mornings \(9am–12pm\)\) or 2/);
+  const item = itemsOf("sim:o2")[0];
+  assert.equal(item.status, "matched");
+  assert.match(item.availability_request, /weekday evenings/);
+  assert.equal(stateOf("sim:o2"), "awaiting_delivery");
+
+  // Coordinator sees it on the dashboard and marks it handled.
+  const app = serve();
+  try {
+    let html = await (await fetch(`${app.url}/admin`)).text();
+    assert.match(html, /Needs another option <span class="bad">\(1\)<\/span>/);
+    assert.match(html, /weekday evenings after 6/);
+    await post(`${app.url}/admin/donors/${donorId("sim:o2")}/availability-handled`);
+    html = await (await fetch(`${app.url}/admin`)).text();
+    assert.doesNotMatch(html, /weekday evenings after 6/);
+  } finally {
+    app.close();
+  }
+
+  // Plans changed: 2 still works.
+  r = await say("sim:o2", "2");
+  assert.match(r, /Here's where to bring it/);
+});
+
+test("'neither' works as a word, and from the pickup-week question too", async () => {
+  await matched("sim:o3");
+  assert.match(await say("sim:o3", "neither really"), /What would work better/);
+  await say("sim:o3", "1"); // changed their mind
+  await say("sim:o3", "412 5th Ave");
+  assert.match(await say("sim:o3", "3"), /What would work better/);
+  assert.match(await say("sim:o3", "PICKUP"), /street address|Which pickup works/);
+});
+
+test("3 straight from the name question skips the name", async () => {
+  await say("sim:o4", "11215");
+  await say("sim:o4", "2 kids winter coats, good");
+  assert.match(await say("sim:o4", "3"), /What would work better/);
 });

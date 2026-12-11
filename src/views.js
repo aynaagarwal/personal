@@ -157,7 +157,7 @@ const STATUS_LABEL = {
   inquiry: "Waiting on nonprofit",
 };
 
-export function adminPage({ store, drives, aiOn, twilioOn, expected = [] }) {
+export function adminPage({ store, drives, aiOn, twilioOn, expected = [], requests = [] }) {
   const zones = store.all("zones");
   const items = [...store.all("items")].sort((a, b) => b.created_at.localeCompare(a.created_at));
   const runs = [...store.filter("runs", (r) => r.status !== "cancelled")].sort((a, b) => a.date.localeCompare(b.date));
@@ -208,6 +208,15 @@ export function adminPage({ store, drives, aiOn, twilioOn, expected = [] }) {
         <form method="post" action="/admin/runs/${r.id}/remind"><button title="Night-before reminder to donors on this run">Send reminders</button></form></td></tr>`;
       })
       .join("")}</tbody></table>
+
+    <h2>Needs another option${requests.length ? ` <span class="bad">(${requests.length})</span>` : ""}</h2>
+    <p class="small muted">Donors who said neither pickup nor drop-off works (option 3), with what would work for them. Text them if you can arrange something, then mark it handled. Their match stays open, and they can still reply 1 or 2.</p>
+    ${requests.length ? `<table><thead><tr><th>Donor</th><th>Items</th><th>What would work</th><th>Asked</th><th></th></tr></thead><tbody>
+    ${requests.map((r) => `<tr><td>${esc(r.donor?.name || "Neighbor")}<br><span class="small">${esc(r.donor?.phone)}</span><br><span class="small muted">${esc(zoneName(r.zone_id))}</span></td>
+      <td class="small">${r.items.map((i) => `${i.quantity > 1 ? `${i.quantity} × ` : ""}${esc(i.name)} → ${esc(npName(i.nonprofit_id))}`).join("<br>")}</td>
+      <td>“${esc(r.request)}”</td><td class="small">${new Date(r.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</td>
+      <td class="actions"><form method="post" action="/admin/donors/${r.donor?.id}/availability-handled"><button>Mark handled</button></form></td></tr>`).join("")}
+    </tbody></table>` : '<p class="muted">None right now.</p>'}
 
     <h2>Drop-offs expected this week</h2>
     <p class="small muted">Donors who said they'd drop off themselves. They get one reminder after 2 days; after 7 days with no DONE the pledge is released.</p>
